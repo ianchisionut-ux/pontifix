@@ -7,6 +7,7 @@ export const metadata: Metadata = {
   metadataBase: new URL('https://elmont.ro'),
   title: 'Elmont S.A. — Proiectare și execuție instalații electrice',
   description: 'Proiectare și execuție rețele electrice, branșamente și posturi de transformare 0,4–20 kV. Elmont S.A., Zalău, din 1997.',
+  alternates: { canonical: '/' },
   applicationName: 'Elmont S.A.',
   manifest: '/manifest.webmanifest',
   appleWebApp: {

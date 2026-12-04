@@ -1,6 +1,24 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   outputFileTracingRoot: __dirname,
+  async redirects() {
+    return [
+      {
+        source: '/:path*',
+        has: [{ type: 'host', value: 'www.elmont.ro' }],
+        destination: 'https://elmont.ro/:path*',
+        permanent: true,
+      },
+      {
+        source: '/:path*',
+        has: [{ type: 'host', value: 'elmontz.vercel.app' }],
+        destination: 'https://elmont.ro/:path*',
+        permanent: true,
+      },
+      { source: '/privacy', destination: '/politica-de-confidentialitate', permanent: true },
+      { source: '/terms', destination: '/termeni-si-conditii', permanent: true },
+    ]
+  },
   async headers() {
     const securityHeaders = [
       { key: 'X-Content-Type-Options', value: 'nosniff' },

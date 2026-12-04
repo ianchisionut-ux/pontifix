@@ -1,10 +1,12 @@
 import { redirect } from 'next/navigation'
+import type { Metadata } from 'next'
 import { SidebarUserBlock } from '@/components/sidebar-user-block'
 import { ResponsiveShell } from '@/components/responsive-shell'
 import { canAccessAccounting } from '@/lib/accounting/permissions'
 import { getPageSession } from '@/lib/page-session'
 
 export const dynamic = 'force-dynamic'
+export const metadata: Metadata = { robots: { index: false, follow: false } }
 
 const NAV_ITEMS = [
   { href: '/dashboard', label: 'Prezentare', icon: 'overview' },

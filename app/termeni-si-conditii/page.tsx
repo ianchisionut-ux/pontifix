@@ -4,6 +4,7 @@ import { LegalPage } from '@/components/legal-page'
 export const metadata: Metadata = {
   title: 'Termeni și condiții | Elmont',
   description: 'Termenii și condițiile de utilizare a platformei Elmont.',
+  alternates: { canonical: '/termeni-si-conditii' },
 }
 
 export default function TermsPage() {

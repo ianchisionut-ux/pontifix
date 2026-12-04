@@ -23,10 +23,30 @@ const certifications = [
   { code: 'ISO 45001', title: 'Sănătate și securitate', icon: ShieldCheck, tone: 'from-[#103f68] to-[#197fb5]' },
 ]
 
+const organizationJsonLd = JSON.stringify({
+  '@context': 'https://schema.org',
+  '@type': 'Organization',
+  '@id': 'https://elmont.ro/#organization',
+  name: 'ELMONT S.A.',
+  url: 'https://elmont.ro/',
+  logo: 'https://elmont.ro/elmont-logo.png',
+  telephone: '+40260611192',
+  email: 'elmont_zalau@yahoo.com',
+  address: {
+    '@type': 'PostalAddress',
+    streetAddress: 'Str. 22 Decembrie 1989 nr. 113',
+    addressLocality: 'Zalău',
+    addressRegion: 'Sălaj',
+    postalCode: '450031',
+    addressCountry: 'RO',
+  },
+}).replace(/</g, '\\u003c')
+
 export default function HomePage() {
   const { tr } = useLanguage()
   return (
     <main className="overflow-hidden bg-[#f7fbfd] text-[#082b4d]">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: organizationJsonLd }}/>
       <header className="fixed inset-x-0 top-0 z-50 border-b border-white/40 bg-white/85 backdrop-blur-xl">
         <div className="mx-auto flex h-20 max-w-[1440px] items-center justify-between px-5 lg:px-10">
           <div className="flex items-center gap-3 sm:gap-5">
@@ -51,7 +71,7 @@ export default function HomePage() {
       </header>
 
       <section id="acasa" className="relative flex min-h-[820px] items-center overflow-hidden bg-[#eef8fc] pt-20">
-        <Image src="/elmont-hero-light.png" alt="Infrastructură electrică Elmont" fill priority sizes="100vw" className="object-cover object-[64%_center]"/>
+        <Image src="/elmont-hero-light.webp" alt="Infrastructură electrică Elmont" fill priority sizes="100vw" className="object-cover object-[64%_center]"/>
         <div className="absolute inset-0 bg-[linear-gradient(90deg,rgba(247,252,254,.99)_0%,rgba(247,252,254,.96)_37%,rgba(247,252,254,.68)_55%,rgba(247,252,254,.08)_78%)]"/>
         <div className="absolute inset-x-0 bottom-0 h-40 bg-gradient-to-t from-[#f7fbfd] to-transparent"/>
         <div className="relative mx-auto w-full max-w-[1440px] px-5 py-24 lg:px-10">

@@ -4,6 +4,7 @@ import Link from 'next/link'
 export const metadata: Metadata = {
   title: 'Politica de cookie-uri | Elmont S.A.',
   description: 'Informații despre cookie-urile necesare utilizate de site-ul și portalul Elmont.',
+  alternates: { canonical: '/politica-cookies' },
 }
 
 export default function CookiePolicyPage() {

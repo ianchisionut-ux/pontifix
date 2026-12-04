@@ -4,6 +4,7 @@ import { LegalPage } from '@/components/legal-page'
 export const metadata: Metadata = {
   title: 'Politica de confidențialitate | Elmont',
   description: 'Informații privind prelucrarea datelor personale în platforma Elmont.',
+  alternates: { canonical: '/politica-de-confidentialitate' },
 }
 
 export default function PrivacyPage() {
