@@ -8,6 +8,7 @@ async function main() {
   const root = path.resolve(__dirname, '..')
   const appPaths = JSON.parse(fs.readFileSync(path.join(root, '.next/server/app-paths-manifest.json'), 'utf8'))
   assert.ok(!Object.keys(appPaths).some(route => route.startsWith('/api/internal-chat') || route.startsWith('/chat/') || route.startsWith('/dashboard/chat-intern')))
+  assert.ok(!Object.keys(appPaths).some(route => route.startsWith('/api/sonerie') || route.startsWith('/sonerie/')), 'No Sonerie functions in build')
   const listener = net.createServer()
   await new Promise(resolve => listener.listen(0, '127.0.0.1', resolve))
   const port = listener.address().port
@@ -51,11 +52,35 @@ async function main() {
       assert.equal(response.status, 200, route)
       assert.ok((await response.text()).includes('self.registration.unregister()'), route)
     }
+    for (const route of ['/api/sonerie', '/api/sonerie/session', '/api/sonerie/push', '/api/sonerie/ack', '/api/sonerie/delivery', '/api/sonerie/legacy-device']) {
+      const response = await fetch(origin + route)
+      assert.equal(response.status, 200, route)
+      assert.equal(response.headers.get('set-cookie'), null, route)
+      const result = await response.json()
+      assert.equal(result.disabled, true, route)
+      assert.equal(result.role, null, route)
+      assert.equal(result.call, null, route)
+      assert.equal(result.available, false, route)
+    }
+    for (const route of ['/sonerie', '/sonerie/acces/retired-code', '/sonerie/manifest.webmanifest']) {
+      const response = await fetch(origin + route)
+      assert.equal(response.status, 200, route)
+      const html = await response.text()
+      assert.ok(html.includes('Soneria a fost închisă.'), route)
+      assert.ok(!html.includes('/_next/static/'), route)
+    }
+    const retiredWorker = await fetch(`${origin}/sonerie-sw.js`)
+    assert.equal(retiredWorker.status, 200)
+    assert.ok((await retiredWorker.text()).includes('self.registration.unregister()'))
+    for (const method of ['POST', 'PATCH']) {
+      const response = await fetch(`${origin}/api/sonerie`, { method, headers: { 'Content-Type': 'application/json' }, body: '{}' })
+      assert.equal(response.status, 405, `Retired Sonerie API rejects ${method}`)
+    }
     const write = await fetch(`${origin}/api/internal-chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
     assert.equal(write.status, 405, 'Retired API must reject message writes')
     assert.equal((await fetch(`${origin}/`)).status, 200, 'Public home page')
-    assert.equal((await fetch(`${origin}/sonerie`)).status, 200, 'Doorbell page')
-    console.log('PASS: no chat functions in build; six legacy API routes are static and empty; four chat pages are retired; legacy workers unregister; writes rejected; home and doorbell available.')
+    assert.equal((await fetch(`${origin}/api/sms/config`)).status, 401, 'SMS API still requires authentication')
+    console.log('PASS: no chat or Sonerie functions in build; legacy APIs and pages are static; old workers retire; writes rejected; public home and protected SMS remain available.')
   } finally {
     server.kill()
   }

@@ -115,7 +115,7 @@ test('admin edits keep using profile-only initialization and existing displayNam
 });
 
 test('business badges query only customer messages, quotes and DEER; fallback creates no chat storage', async () => {
-  const state = { queries: [], quoteChecks: 0, messageChecks: 0 };
+  const state = { queries: [], quoteChecks: 0, messageChecks: 0, deerChecks: 0 };
   const api = loadModule('app/api/business/notification-counts/route.ts', {
     '@/lib/auth': { auth: async () => ({ businessId: 'business-a', userId: 'admin-a', role: 'SUPER_ADMIN' }) },
     '@/lib/prisma': { prisma: { $queryRaw: async (strings, ...values) => {
@@ -125,7 +125,7 @@ test('business badges query only customer messages, quotes and DEER; fallback cr
     } } },
     '@/lib/ensure-quote-storage': { ensureQuoteStorage: async () => { state.quoteChecks++; } },
     '@/lib/ensure-message-storage': { ensureMessageStorage: async () => { state.messageChecks++; } },
-    '@/lib/deer-borderou': { ensureDeerBorderouStorage: async () => {} },
+    '@/lib/deer-borderou': { ensureDeerBorderouStorage: async () => { state.deerChecks++; } },
     '@/lib/deer-borderou-shared': { DATR_EMAIL_FILENAME_PATTERN: 'synthetic-pattern' },
   });
   const result = await api.GET();
@@ -135,6 +135,34 @@ test('business badges query only customer messages, quotes and DEER; fallback cr
   assert.equal(Object.hasOwn(result.body, 'internalChatCount'), false);
   assert.equal(state.quoteChecks, 1);
   assert.equal(state.messageChecks, 1);
+  assert.equal(state.deerChecks, 1);
+  assert.match(state.queries[0].sql, /FROM "DeerBorderou"/);
   assert.ok(state.queries.every(item => item.values.includes('business-a')));
   assert.doesNotMatch(state.queries.map(item => item.sql).join('\n'), /InternalChat/);
 });
+
+for (const role of ['STAFF', 'OWNER']) {
+  test(`${role} badges never initialize or query DEER, and keep the response contract`, async () => {
+    const queries = [];
+    const api = loadModule('app/api/business/notification-counts/route.ts', {
+      '@/lib/auth': { auth: async () => ({ businessId: 'business-b', userId: 'user-b', role }) },
+      '@/lib/prisma': { prisma: { $queryRaw: async (strings, ...values) => {
+        queries.push({ sql: strings.join('?'), values });
+        return [{ offers: 7n, messages: 8n, deer: 999n }];
+      } } },
+      '@/lib/ensure-quote-storage': { ensureQuoteStorage: async () => {} },
+      '@/lib/ensure-message-storage': { ensureMessageStorage: async () => {} },
+      get '@/lib/deer-borderou'() { throw new Error('Loading DEER storage is forbidden for this role'); },
+      '@/lib/deer-borderou-shared': { DATR_EMAIL_FILENAME_PATTERN: 'synthetic-pattern' },
+    });
+    const result = await api.GET();
+    assert.equal(result.status, 200);
+    assert.equal(result.body.needsOperatorCount, 8);
+    assert.equal(result.body.newOffersCount, 7);
+    assert.equal(result.body.unseenConfirmationsCount, 0);
+    assert.equal(result.body.deerDocumentsCount, 0);
+    assert.equal(queries.length, 1);
+    assert.doesNotMatch(queries[0].sql, /DeerBorderou/);
+    assert.ok(queries[0].values.every(value => value === 'business-b'));
+  });
+}

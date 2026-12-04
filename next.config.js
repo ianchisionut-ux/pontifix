@@ -9,6 +9,9 @@ const nextConfig = {
         { source: '/dashboard/chat-intern/:path*', destination: '/chat-removed.html' },
         { source: '/chat-sw.js', destination: '/retired-worker.js' },
         { source: '/internal-chat-sw.js', destination: '/retired-worker.js' },
+        { source: '/api/sonerie/:path*', destination: '/sonerie-retired.json' },
+        { source: '/sonerie/:path*', destination: '/sonerie-removed.html' },
+        { source: '/sonerie-sw.js', destination: '/retired-worker.js' },
       ],
     }
   },

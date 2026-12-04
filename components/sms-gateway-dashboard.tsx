@@ -1,10 +1,71 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Copy, Download, MessageSquareText, RefreshCw, ShieldCheck, Smartphone } from 'lucide-react'
+import { startForegroundPolling } from '@/lib/foreground-polling'
 
 type Config = { senderNumber: string; paired: boolean; enabled: boolean; lastSeenAt: string | null; online: boolean }
 type SmsRow = { id: string; nib: string; beneficiary: string; recipient: string; message: string; state: string; error: string | null; createdAt: string }
+
+function createSmsDashboardRefresh(
+  apply: (config: Config, messages: SmsRow[] | null) => void,
+  request: typeof fetch = fetch,
+) {
+  let pending: { promise: Promise<void>; controller: AbortController } | null = null
+  let stopped = false
+
+  function refresh(signal?: AbortSignal): Promise<void> {
+    if (stopped) return Promise.resolve()
+    if (pending) {
+      // Effect cleanup may have aborted an old request during a remount. Wait
+      // for that pair to settle before starting a replacement pair.
+      if (pending.controller.signal.aborted) return pending.promise.catch(() => undefined).then(() => refresh(signal))
+      return pending.promise
+    }
+    const controller = new AbortController()
+    const abort = () => controller.abort()
+    if (signal?.aborted) abort()
+    else signal?.addEventListener('abort', abort, { once: true })
+
+    const promise = Promise.resolve().then(async () => {
+      if (controller.signal.aborted) return
+      // Wait for both fetches even if one fails, so a failed endpoint cannot
+      // leave its sibling running alongside the next automatic/manual refresh.
+      const responses = await Promise.allSettled([
+        request('/api/sms/config', { cache: 'no-store', signal: controller.signal }),
+        request('/api/sms/messages', { cache: 'no-store', signal: controller.signal }),
+      ])
+      if (controller.signal.aborted) return
+      if (responses[0].status === 'rejected') throw responses[0].reason
+      if (responses[1].status === 'rejected') throw responses[1].reason
+      const configResponse = responses[0].value
+      const messagesResponse = responses[1].value
+      if (!configResponse.ok) throw new Error('Nu am putut încărca starea gateway-ului.')
+      const [nextConfig, nextMessages] = await Promise.all([
+        configResponse.json() as Promise<Config>,
+        messagesResponse.ok ? messagesResponse.json() as Promise<SmsRow[]> : null,
+      ])
+      if (!controller.signal.aborted) apply(nextConfig, nextMessages)
+    }).finally(() => {
+      signal?.removeEventListener('abort', abort)
+      if (pending?.promise === promise) pending = null
+    })
+    pending = { promise, controller }
+    return promise
+  }
+
+  return {
+    refresh,
+    async afterAction() {
+      // A response started before pairing/stopping may be stale. Let it finish,
+      // then request a fresh snapshot after the successful action.
+      await pending?.promise.catch(() => undefined)
+      await refresh()
+    },
+    resume() { stopped = false },
+    abort() { stopped = true; pending?.controller.abort() },
+  }
+}
 
 export function SmsGatewayDashboard() {
   const [config, setConfig] = useState<Config | null>(null)
@@ -13,22 +74,25 @@ export function SmsGatewayDashboard() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const refreshController = useRef<ReturnType<typeof createSmsDashboardRefresh> | null>(null)
+  if (!refreshController.current) refreshController.current = createSmsDashboardRefresh((nextConfig, nextMessages) => {
+    setConfig(nextConfig)
+    if (nextMessages !== null) setMessages(nextMessages)
+  })
 
-  const refresh = useCallback(async () => {
-    const [configResponse, messagesResponse] = await Promise.all([
-      fetch('/api/sms/config', { cache: 'no-store' }),
-      fetch('/api/sms/messages', { cache: 'no-store' }),
-    ])
-    if (!configResponse.ok) throw new Error('Nu am putut încărca starea gateway-ului.')
-    setConfig(await configResponse.json())
-    if (messagesResponse.ok) setMessages(await messagesResponse.json())
-  }, [])
+  const refresh = useCallback((signal?: AbortSignal) => refreshController.current!.refresh(signal), [])
 
   useEffect(() => {
+    refreshController.current!.resume()
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sms-sw.js', { scope: '/sms' }).catch(() => undefined)
-    refresh().catch((caught) => setError(caught.message))
-    const timer = window.setInterval(() => refresh().catch(() => undefined), 15000)
-    return () => window.clearInterval(timer)
+    const stopPolling = startForegroundPolling(async (signal) => {
+      try { await refresh(signal) }
+      catch (caught) {
+        if (!signal.aborted) setError(caught instanceof Error ? caught.message : 'Nu am putut actualiza starea.')
+        throw caught
+      }
+    }, { intervalMs: 15000, initialDelayMs: 0 })
+    return () => { stopPolling(); refreshController.current?.abort() }
   }, [refresh])
 
   async function pair() {
@@ -40,7 +104,7 @@ export function SmsGatewayDashboard() {
       if (!response.ok) throw new Error(body.error || 'Asocierea a eșuat.')
       setPairingToken(body.token)
       setNotice('Copiază codul în aplicația Android. Codul este afișat o singură dată.')
-      await refresh()
+      await refreshController.current!.afterAction()
     } catch (caught) { setError(caught instanceof Error ? caught.message : 'Asocierea a eșuat.') }
     finally { setBusy(false) }
   }
@@ -52,7 +116,7 @@ export function SmsGatewayDashboard() {
       if (!response.ok) throw new Error('Nu am putut opri gateway-ul.')
       setPairingToken('')
       setNotice('Trimiterea SMS este oprită. Pentru repornire, generează un cod nou.')
-      await refresh()
+      await refreshController.current!.afterAction()
     } catch (caught) { setError(caught instanceof Error ? caught.message : 'Operația a eșuat.') }
     finally { setBusy(false) }
   }

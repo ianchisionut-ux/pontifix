@@ -3,7 +3,6 @@ import { auth } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { ensureQuoteStorage } from '@/lib/ensure-quote-storage'
 import { ensureMessageStorage } from '@/lib/ensure-message-storage'
-import { ensureDeerBorderouStorage } from '@/lib/deer-borderou'
 import { DATR_EMAIL_FILENAME_PATTERN } from '@/lib/deer-borderou-shared'
 
 export const dynamic = 'force-dynamic'
@@ -13,8 +12,18 @@ export async function GET() {
   const businessId = (session as any)?.businessId as string | undefined
   const userId = (session as any)?.userId as string | undefined
   if (!businessId || !userId) return NextResponse.json({ error: 'Neautorizat.' }, { status: 401 })
-  await ensureDeerBorderouStorage()
+  const canSeeDeer = (session as any)?.role === 'SUPER_ADMIN'
+  if (canSeeDeer) {
+    const { ensureDeerBorderouStorage } = await import('@/lib/deer-borderou')
+    await ensureDeerBorderouStorage()
+  }
   async function readCounts() {
+    if (!canSeeDeer) return prisma.$queryRaw<Array<{ offers: bigint; messages: bigint; deer: bigint }>>`
+      SELECT
+        (SELECT COUNT(*) FROM "QuoteRequest" WHERE "status"='NEW' AND ("businessId"=${businessId} OR "businessId" IS NULL))::bigint AS "offers",
+        (SELECT COUNT(*) FROM "CustomerMessage" WHERE "status"='NEW' AND ("businessId"=${businessId} OR "businessId" IS NULL))::bigint AS "messages",
+        0::bigint AS "deer"
+    `
     return prisma.$queryRaw<Array<{ offers: bigint; messages: bigint; deer: bigint }>>`
       SELECT
         (SELECT COUNT(*) FROM "QuoteRequest" WHERE "status"='NEW' AND ("businessId"=${businessId} OR "businessId" IS NULL))::bigint AS "offers",
@@ -37,6 +46,6 @@ export async function GET() {
     needsOperatorCount: Number(rows[0]?.messages || 0),
     unseenConfirmationsCount: 0,
     newOffersCount: Number(rows[0]?.offers || 0),
-    deerDocumentsCount: (session as any)?.role === 'SUPER_ADMIN' ? Number(rows[0]?.deer || 0) : 0,
+    deerDocumentsCount: canSeeDeer ? Number(rows[0]?.deer || 0) : 0,
   })
 }
