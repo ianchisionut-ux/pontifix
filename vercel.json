@@ -15,10 +15,11 @@
     }
   },
   "redirects": [
-    { "source": "/", "has": [{ "type": "host", "value": "chat.elmont.ro" }], "destination": "/chat", "permanent": false },
+    { "source": "/", "has": [{ "type": "host", "value": "chat.elmont.ro" }], "destination": "/chat-removed.html", "permanent": false },
     { "source": "/", "has": [{ "type": "host", "value": "sms.elmont.ro" }], "destination": "/sms", "permanent": false }
   ],
   "rewrites": [
+    { "source": "/api/internal-chat/:path*", "destination": { "service": "web", "path": "/internal-chat-retired.json" } },
     { "source": "/(.*)", "destination": { "service": "web" } }
   ],
   "crons": [

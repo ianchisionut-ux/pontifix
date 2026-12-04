@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="ro">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Chat închis · Elmont</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f3f8fc;font:16px/1.6 system-ui,sans-serif;color:#082b4d}main{max-width:32rem;margin:1.5rem;padding:2rem;border:1px solid #d9e8f2;border-radius:20px;background:white}h1{font-size:1.5rem}a{color:#0d5d8b;font-weight:600}</style>
+<main><strong>Elmont</strong><h1>Chatul intern a fost închis.</h1><p>Poți folosi în continuare celelalte funcții ale platformei.</p><a href="https://elmont.ro/dashboard">Deschide platforma Elmont</a></main>
+<script>
+if ('serviceWorker' in navigator) navigator.serviceWorker.getRegistrations().then(registrations => Promise.all(registrations.filter(registration => {
+  const worker = registration.active || registration.waiting || registration.installing;
+  return worker && ['/chat-sw.js', '/internal-chat-sw.js'].includes(new URL(worker.scriptURL).pathname);
+}).map(registration => registration.unregister()))).catch(() => {});
+</script>
+</html>

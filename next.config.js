@@ -1,6 +1,17 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   outputFileTracingRoot: __dirname,
+  async rewrites() {
+    return {
+      beforeFiles: [
+        { source: '/api/internal-chat/:path*', destination: '/internal-chat-retired.json' },
+        { source: '/chat/:path*', destination: '/chat-removed.html' },
+        { source: '/dashboard/chat-intern/:path*', destination: '/chat-removed.html' },
+        { source: '/chat-sw.js', destination: '/retired-worker.js' },
+        { source: '/internal-chat-sw.js', destination: '/retired-worker.js' },
+      ],
+    }
+  },
   async redirects() {
     return [
       {

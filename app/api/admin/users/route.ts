@@ -3,7 +3,7 @@ import { z } from 'zod'
 import bcrypt from 'bcryptjs'
 import { randomBytes } from 'crypto'
 import { prisma } from '@/lib/prisma'
-import { ensureInternalChatStorage } from '@/lib/ensure-internal-chat-storage'
+import { ensureUserProfileStorage } from '@/lib/user-profile-storage'
 import { ensureUserAdministrationStorage, requireUserAdministrator } from '@/lib/user-administration'
 
 export const dynamic = 'force-dynamic'
@@ -17,7 +17,7 @@ const createSchema = z.object({
 export async function GET() {
   const admin = await requireUserAdministrator()
   if (!admin) return NextResponse.json({ error: 'Doar superadminul poate vedea conturile.' }, { status: 403 })
-  await ensureInternalChatStorage()
+  await ensureUserProfileStorage()
   const users = await prisma.$queryRaw<Array<{ id: string; email: string; role: string; displayName: string; disabledAt: Date | null }>>`
     SELECT u."id", u."email", u."role"::text AS "role",
       COALESCE(p."displayName", split_part(u."email", '@', 1)) AS "displayName", s."disabledAt"
@@ -42,7 +42,7 @@ export async function POST(request: NextRequest) {
   const password = randomBytes(18).toString('base64url')
   const passwordHash = await bcrypt.hash(password, 12)
   await ensureUserAdministrationStorage()
-  await ensureInternalChatStorage()
+  await ensureUserProfileStorage()
   const user = await prisma.user.create({
     data: { email, password: passwordHash, role: parsed.data.role, businessId: admin.businessId },
     select: { id: true, email: true, role: true },

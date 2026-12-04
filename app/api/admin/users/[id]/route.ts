@@ -3,7 +3,7 @@ import { randomBytes } from 'crypto'
 import bcrypt from 'bcryptjs'
 import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
-import { ensureInternalChatStorage } from '@/lib/ensure-internal-chat-storage'
+import { ensureUserProfileStorage } from '@/lib/user-profile-storage'
 import { ensureUserAdministrationStorage, invalidateUserSessions, requireUserAdministrator } from '@/lib/user-administration'
 
 const updateSchema = z.discriminatedUnion('action', [
@@ -59,7 +59,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
   const email = parsed.data.email.toLowerCase()
   const existing = await prisma.user.findUnique({ where: { email }, select: { id: true } })
   if (existing && existing.id !== id) return NextResponse.json({ error: 'Adresa de e-mail este deja folosită.' }, { status: 409 })
-  await ensureInternalChatStorage()
+  await ensureUserProfileStorage()
   await prisma.user.update({ where: { id }, data: { email, role: parsed.data.role } })
   await prisma.$executeRaw`INSERT INTO "InternalChatProfile" ("userId", "businessId", "displayName")
     VALUES (${id}, ${admin.businessId}, ${parsed.data.displayName})
