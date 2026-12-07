@@ -170,7 +170,7 @@ export function PdfRequestEditor({ template, initialSubmission, defaultSource, c
   const defaultProject = isDeer && defaultSource?.startsWith('project:') ? projects.find((item) => item.id === defaultSource.slice(8)) : undefined
   const initialSource = initialSubmission?.sourceId && initialSubmission.sourceType
     ? `${initialSubmission.sourceType.toLowerCase()}:${initialSubmission.sourceId}`
-    : defaultSource || ''
+    : isReception && initialSubmission ? '' : defaultSource || ''
   const initialReception = initialSource.startsWith('reception:') ? receptions?.find((item) => item.id === initialSource.slice(10)) : undefined
   const [pdf, setPdf] = useState<any>(null)
   const [pageCount, setPageCount] = useState(0)
@@ -188,6 +188,23 @@ export function PdfRequestEditor({ template, initialSubmission, defaultSource, c
   const [submissionId, setSubmissionId] = useState(initialSubmission?.id || '')
   const defaultSubject = initialReception?.beneficiary || defaultConnection?.fields.Beneficiar || defaultConnection?.nib || defaultProject?.beneficiary || defaultProject?.name
   const [title, setTitle] = useState(initialSubmission?.title || (defaultSubject ? `${template.title} - ${defaultSubject}` : template.title))
+  const fieldSchemaSnapshot = useMemo(() => isReception ? JSON.stringify(fields) : '', [fields, isReception])
+  const [savedReception, setSavedReception] = useState(() => isReception ? { title, sourceId, values, fieldSchema: fieldSchemaSnapshot } : null)
+  const [savedReceptionModel, setSavedReceptionModel] = useState(() => template.fieldSchema)
+  const savedModelSnapshot = useMemo(() => isReception ? JSON.stringify(savedReceptionModel) : '', [isReception, savedReceptionModel])
+  const receptionManualValues = useRef(new Set(
+    isReception && initialSubmission && !initialSource
+      ? Object.keys(initialSubmission.values).filter((id) => initialSubmission.values[id] !== '')
+      : [],
+  ))
+  const receptionTitleEdited = useRef(false)
+  const hasUnsavedReceptionContent = !!savedReception && (
+    title !== savedReception.title || sourceId !== savedReception.sourceId ||
+    fields.some((field) => (values[field.id] ?? '') !== (savedReception.values[field.id] ?? ''))
+  )
+  const hasUnsavedReceptionChanges = !!savedReception && (
+    hasUnsavedReceptionContent || (fieldSchemaSnapshot !== savedReception.fieldSchema && (!!submissionId || fieldSchemaSnapshot !== savedModelSnapshot))
+  )
   const [layoutMode, setLayoutMode] = useState(false)
   const [selectedId, setSelectedId] = useState('')
   const [activePage, setActivePage] = useState(1)
@@ -207,6 +224,16 @@ export function PdfRequestEditor({ template, initialSubmission, defaultSource, c
     : `/api/formulare/${encodeURIComponent(template.id)}/document?v=${documentVersion}`
   const selected = fields.find((field) => field.id === selectedId)
   const selectedStamp = placements.find((item) => item.id === selectedStampId)
+
+  useEffect(() => {
+    if (!hasUnsavedReceptionChanges) return
+    function beforeUnload(event: BeforeUnloadEvent) {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', beforeUnload)
+    return () => window.removeEventListener('beforeunload', beforeUnload)
+  }, [hasUnsavedReceptionChanges])
 
   useEffect(() => {
     if (!isDeer) return
@@ -285,7 +312,11 @@ export function PdfRequestEditor({ template, initialSubmission, defaultSource, c
   }, [])
 
   function chooseSource(value: string) {
+    if (isReception && value === sourceId) return
+    const switchingReceptionSource = isReception && !!sourceId
+    if (switchingReceptionSource && hasUnsavedReceptionChanges && !window.confirm('Completarea are modificări nesalvate. Vrei să schimbi sursa fără să le salvezi?')) return
     setSourceId(value)
+    if (isReception) setSaveNotice('')
     const [kind, ...idParts] = value.split(':')
     const id = idParts.join(':')
     const connection = kind === 'connection' ? connections.find((item) => item.id === id) : undefined
@@ -293,17 +324,35 @@ export function PdfRequestEditor({ template, initialSubmission, defaultSource, c
     const identity = kind === 'identity' ? identityCards.find((item) => item.id === id) : connection ? identityCards.find((item) => item.connectionCaseId === connection.id) : undefined
     const reception = kind === 'reception' ? receptions?.find((item) => item.id === id) : undefined
     if (!connection && !project && !identity && !isReception) return
+    const subject = reception?.beneficiary || connection?.fields.Beneficiar || connection?.nib || project?.beneficiary || project?.name || identity?.fullName
+    const sourceTitle = subject ? `${template.title} - ${subject}` : template.title
+    if (switchingReceptionSource) {
+      // Start a new document when leaving a recipient, keeping their saved document intact.
+      const newValues = Object.fromEntries(savedReceptionModel.map((field) => [
+        field.id,
+        boundValue(field.binding, connection, project, identity, reception) || field.defaultValue || '',
+      ]))
+      receptionManualValues.current.clear()
+      receptionTitleEdited.current = false
+      setSubmissionId('')
+      setSelectedId('')
+      setFields(savedReceptionModel)
+      setTitle(sourceTitle)
+      setValues(newValues)
+      setSavedReception({ title: sourceTitle, sourceId: value, values: newValues, fieldSchema: savedModelSnapshot })
+      return
+    }
+    const manualValuesToKeep = isReception ? new Set(receptionManualValues.current) : undefined
     setValues((current) => {
       const next = { ...current }
       for (const field of fields) {
-        if (!field.binding) continue
+        if (!field.binding || manualValuesToKeep?.has(field.id)) continue
         const value = boundValue(field.binding, connection, project, identity, reception)
         next[field.id] = isReception ? value : value || next[field.id] || ''
       }
       return next
     })
-    const subject = reception?.beneficiary || connection?.fields.Beneficiar || connection?.nib || project?.beneficiary || project?.name || identity?.fullName
-    if (!submissionId && (subject || isReception)) setTitle(subject ? `${template.title} - ${subject}` : template.title)
+    if (!submissionId && (subject || isReception) && !receptionTitleEdited.current) setTitle(sourceTitle)
   }
 
   function startDrag(event: React.PointerEvent, field: FormField, kind: 'move' | 'resize') {
@@ -365,8 +414,9 @@ export function PdfRequestEditor({ template, initialSubmission, defaultSource, c
   }
 
   function setFieldValue(field: FormField, value: string) {
+    if (isReception) receptionManualValues.current.add(field.id)
     setValues((all) => ({ ...all, [field.id]: value }))
-    if (!field.binding && field.defaultValue !== undefined) {
+    if (!field.binding && field.defaultValue !== undefined && (!isReception || (layoutMode && !sourceId))) {
       setFields((all) => all.map((item) => item.id === field.id ? { ...item, defaultValue: value } : item))
     }
   }
@@ -406,7 +456,11 @@ export function PdfRequestEditor({ template, initialSubmission, defaultSource, c
         if (!saved.ok) throw new Error(result.error || 'Poziția din completarea acestui dosar nu a putut fi salvată.')
       }
       if (isDeer && submissionId) setSaveNotice('Șablonul și pozițiile acestui dosar au fost salvate.')
-      else if (isReception) setSaveNotice('Șablonul a fost salvat.')
+      else if (isReception) {
+        setSavedReceptionModel(fields)
+        const completionStillEdited = hasUnsavedReceptionContent || (!!submissionId && fieldSchemaSnapshot !== savedReception?.fieldSchema)
+        setSaveNotice(completionStillEdited ? 'Șablonul a fost salvat. Apasă „Salvează completarea” pentru a păstra și documentul curent.' : 'Șablonul a fost salvat.')
+      }
       else setSaveNotice('Șablonul a fost salvat. Pentru a apărea la „Completări salvate”, alege un dosar și apasă „Salvează completarea”.')
       router.refresh()
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Modelul nu a putut fi salvat.') }
@@ -427,6 +481,7 @@ export function PdfRequestEditor({ template, initialSubmission, defaultSource, c
       const body = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(body.error || 'Cererea nu a putut fi salvată.')
       setSubmissionId(body.id)
+      if (isReception) setSavedReception({ title, sourceId, values: nextValues, fieldSchema: fieldSchemaSnapshot })
       if (signatureOnly) setValues(nextValues)
       setSaveNotice(signatureOnly ? 'Alegerea semnăturii a fost salvată. Va apărea imediat în „Previzualizează toate”.' : 'Completarea a fost salvată și va apărea în lista „Completări salvate”.')
       router.refresh()
@@ -532,14 +587,21 @@ export function PdfRequestEditor({ template, initialSubmission, defaultSource, c
     if (!selected) return
     updateField({ binding: binding || undefined, ...(binding ? { defaultValue: undefined } : {}) })
     const value = boundValue(binding, selectedConnection, selectedProject, selectedIdentity, selectedReception)
+    if (isReception && binding && !sourceId && !value && receptionManualValues.current.has(selected.id)) return
+    if (isReception && binding) receptionManualValues.current.delete(selected.id)
     if (value || (isReception && binding)) setValues((all) => ({ ...all, [selected.id]: value }))
+  }
+
+  function closeEditor() {
+    if (hasUnsavedReceptionChanges && !window.confirm('Completarea are modificări nesalvate. Vrei să închizi fără să le salvezi?')) return
+    onClose()
   }
 
   return <div className="fixed inset-0 z-[80] flex flex-col bg-[#eef4f8]">
     <header className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-4 py-3 shadow-sm">
-      <button className="round-action mr-1" onClick={onClose}><X size={18}/></button>
-      <input className="min-w-[260px] flex-1 border-0 bg-transparent text-lg font-bold text-[#082b4d] outline-none" value={title} onChange={(e) => setTitle(e.target.value)}/>
-      <select className="input-field min-w-0 max-w-full sm:min-w-[290px] !w-auto !py-2" aria-label="Sursa datelor pentru completare" value={sourceId} disabled={isDeer} title={isDeer ? 'Pentru alt dosar, închide editorul și alege-l din lista DEER.' : undefined} onChange={(e) => chooseSource(e.target.value)}>
+      <button type="button" className="round-action mr-1" aria-label="Închide editorul PDF" disabled={isReception && ['save', 'model', 'replace'].includes(busy)} onClick={closeEditor}><X size={18}/></button>
+      <input className="min-w-[260px] flex-1 border-0 bg-transparent text-lg font-bold text-[#082b4d] outline-none" value={title} onChange={(e) => { if (isReception) receptionTitleEdited.current = true; setTitle(e.target.value) }}/>
+      <select className="input-field min-w-0 max-w-full sm:min-w-[290px] !w-auto !py-2" aria-label="Sursa datelor pentru completare" value={sourceId} disabled={isDeer || (isReception && busy === 'save')} title={isDeer ? 'Pentru alt dosar, închide editorul și alege-l din lista DEER.' : undefined} onChange={(e) => chooseSource(e.target.value)}>
         <option value="">{isDeer ? 'Alege dosarul DEER' : tr('Fără legătură - completare manuală')}</option>
         {isReception && sourceId && !selectedReception && !selectedConnection && !selectedProject && !selectedIdentity && <option value={sourceId}>Sursă salvată (indisponibilă)</option>}
         {!!receptions?.length && <optgroup label="Recepții">{receptions.map((item) => <option key={item.id} value={`reception:${item.id}`}>{item.year}/{item.orderNumber} · {item.beneficiary || 'Fără beneficiar'}{item.approvalNumber ? ` · Aviz ${item.approvalNumber}` : ''}</option>)}</optgroup>}

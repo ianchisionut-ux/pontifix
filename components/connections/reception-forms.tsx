@@ -1,7 +1,7 @@
 'use client'
 
 import { uploadPresigned } from '@vercel/blob/client'
-import { FileText, History, Loader2, Pencil, RefreshCw, Trash2, Upload } from 'lucide-react'
+import { FileText, History, Loader2, Pencil, Plus, RefreshCw, Trash2, Upload, X } from 'lucide-react'
 import dynamic from 'next/dynamic'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ConnectionFormOption, ProjectFormOption } from '@/components/forms/pdf-request-editor'
@@ -36,6 +36,8 @@ export function ReceptionForms({ records, selectedId, onSelect, connections, can
 }) {
   const [data, setData] = useState<ReceptionFormData>()
   const [editor, setEditor] = useState<EditorState>()
+  const [chooser, setChooser] = useState<FormTemplateDto>()
+  const [refreshing, setRefreshing] = useState(true)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const request = useRef<AbortController | null>(null)
@@ -44,6 +46,7 @@ export function ReceptionForms({ records, selectedId, onSelect, connections, can
     request.current?.abort()
     const controller = new AbortController()
     request.current = controller
+    setRefreshing(true)
     setError('')
     try {
       const response = await fetch('/api/bransamente/receptii/formulare', { signal: controller.signal })
@@ -52,6 +55,8 @@ export function ReceptionForms({ records, selectedId, onSelect, connections, can
       if (!controller.signal.aborted) setData(result)
     } catch (failure) {
       if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Șabloanele de recepție nu au putut fi încărcate.')
+    } finally {
+      if (!controller.signal.aborted) setRefreshing(false)
     }
   }, [])
 
@@ -107,6 +112,12 @@ export function ReceptionForms({ records, selectedId, onSelect, connections, can
   }
 
   const selected = records.find((record) => record.id === selectedId)
+  const unavailable = !!busy || refreshing
+
+  function startCompletion(template: FormTemplateDto, submission?: FormSubmissionDto) {
+    setChooser(undefined)
+    setEditor({ template, submission, defaultSource: selected && !submission ? `reception:${selected.id}` : undefined })
+  }
 
   return (
     <section className="screen-only mb-5 scroll-mt-4" aria-labelledby="reception-forms-heading">
@@ -132,6 +143,9 @@ export function ReceptionForms({ records, selectedId, onSelect, connections, can
         <div className="grid gap-3 lg:grid-cols-2">
           {data.templates.map((template) => {
             const hasPdf = !!template.documentPathname
+            const saved = data.submissions.find((item) => item.formTemplateId === template.id)
+            const savedForReception = selected && data.submissions.find((item) =>
+              item.formTemplateId === template.id && item.sourceType === 'RECEPTION' && item.sourceId === selected.id)
             return <article key={template.id} className="card flex flex-col gap-3 p-4">
               <div className="flex items-center gap-3">
                 <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#edf7fc] text-[#197fb5]"><FileText size={20}/></div>
@@ -141,8 +155,14 @@ export function ReceptionForms({ records, selectedId, onSelect, connections, can
                 </div>
               </div>
               <div className="flex flex-wrap gap-2">
-                {hasPdf && data.canEdit && <button type="button" className="btn-primary inline-flex items-center gap-2 !py-2 text-sm" disabled={!!busy} onClick={() => setEditor({ template, defaultSource: selected ? `reception:${selected.id}` : undefined })}>
-                  <Pencil size={15}/> Completează pe PDF
+                {hasPdf && data.canEdit && <button type="button" className="btn-primary inline-flex items-center gap-2 !py-2 text-sm" disabled={unavailable} onClick={() => {
+                  if (!selected && saved) setChooser(template)
+                  else startCompletion(template, savedForReception || undefined)
+                }}>
+                  <Pencil size={15}/> {savedForReception ? 'Continuă completarea' : 'Completează pe PDF'}
+                </button>}
+                {hasPdf && data.canEdit && savedForReception && <button type="button" className="btn-secondary inline-flex items-center gap-2 !py-2 text-sm" disabled={unavailable} onClick={() => startCompletion(template)}>
+                  <Plus size={15}/> Completare nouă
                 </button>}
                 {hasPdf && <a className="btn-secondary !py-2 text-sm" href={`/api/formulare/${encodeURIComponent(template.id)}/document`} target="_blank" rel="noopener noreferrer">PDF gol</a>}
                 {canManage && <PdfUploadButton template={template} busy={busy} onUpload={uploadPdf}/>}
@@ -160,12 +180,32 @@ export function ReceptionForms({ records, selectedId, onSelect, connections, can
                   <b className="block break-words text-[#082b4d]">{submission.title}</b>
                   <p className="text-xs text-slate-500">{template?.title} · {new Date(submission.updatedAt).toLocaleString('ro-RO')}</p>
                 </div>
-                {template?.documentPathname && <button type="button" className="btn-secondary !py-1.5 text-xs" disabled={!!busy} onClick={() => setEditor({ template, submission })}>Redeschide</button>}
-                <button type="button" className="round-action !text-rose-600" disabled={!!busy} aria-label={`Șterge completarea ${submission.title}`} onClick={() => deleteSubmission(submission)}><Trash2 size={15}/></button>
+                {template?.documentPathname && <button type="button" className="btn-secondary !py-1.5 text-xs" disabled={unavailable} onClick={() => startCompletion(template, submission)}>Redeschide</button>}
+                <button type="button" className="round-action !text-rose-600" disabled={unavailable} aria-label={`Șterge completarea ${submission.title}`} onClick={() => deleteSubmission(submission)}><Trash2 size={15}/></button>
               </div>
             })}
           </div>
         </details>}
+        {data.canEdit && chooser && <div className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/45 p-4" onMouseDown={() => setChooser(undefined)}>
+          <div role="dialog" aria-modal="true" aria-labelledby="reception-completion-heading" className="max-h-[85vh] w-full max-w-xl overflow-y-auto rounded-3xl bg-white p-5 shadow-2xl" onMouseDown={(event) => event.stopPropagation()} onKeyDown={(event) => {
+            if (event.key === 'Escape') setChooser(undefined)
+          }}>
+            <header className="mb-3 flex items-center justify-between gap-3">
+              <h3 id="reception-completion-heading" className="text-lg font-bold text-[#082b4d]">{chooser.title} · Alege completarea</h3>
+              <button type="button" autoFocus className="round-action" aria-label="Închide" onClick={() => setChooser(undefined)}><X size={17}/></button>
+            </header>
+            <div className="divide-y divide-slate-100">
+              {data.submissions.filter((item) => item.formTemplateId === chooser.id).map((submission) => <button key={submission.id} type="button" className="flex w-full flex-wrap items-center justify-between gap-2 rounded-lg px-2 py-3 text-left hover:bg-slate-50" onClick={() => startCompletion(chooser, submission)}>
+                <span className="min-w-0 flex-1">
+                  <b className="block break-words text-sm text-[#082b4d]">{submission.title}</b>
+                  <span className="text-xs text-slate-500">{new Date(submission.updatedAt).toLocaleString('ro-RO')}</span>
+                </span>
+                <span className="text-xs font-bold text-[#0d5d8b]">Redeschide</span>
+              </button>)}
+            </div>
+            <div className="mt-4 flex justify-end"><button type="button" className="btn-primary inline-flex items-center gap-2" onClick={() => startCompletion(chooser)}><Plus size={16}/> Completare nouă</button></div>
+          </div>
+        </div>}
         {data.canEdit && editor && <PdfRequestEditor
           template={editor.template}
           initialSubmission={editor.submission}
