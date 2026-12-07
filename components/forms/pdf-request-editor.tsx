@@ -5,10 +5,12 @@ import { Download, Grip, Link2, Loader2, Plus, Printer, RefreshCw, Save, Setting
 import { uploadPresigned } from '@vercel/blob/client'
 import { useRouter } from 'next/navigation'
 import { useLanguage } from '@/components/language-provider'
+import type { ConnectionReceptionDto } from '@/lib/connection-reception-storage'
 import type { FormField, FormSubmissionDto, FormTemplateDto, StampPlacement } from '@/lib/ensure-form-storage'
 import { CONNECTION_FIELDS, CONNECTION_FIELD_LABELS } from '@/lib/connection-fields'
 import type { IdentityCardRecord } from '@/lib/identity-card-storage'
 import { deerDocumentKindForTemplate, type DeerBorderouDto } from '@/lib/deer-borderou-shared'
+import { RECEPTION_FORM_BINDINGS, receptionBoundValue } from '@/lib/reception-form-fields'
 import { BENEFICIARY_SIGNED_KEY, beneficiarySigned, effectiveStampPlacements } from './form-stamps'
 
 export type ConnectionFormOption = { id: string; nib: string; sequenceNumber: number; status: string; deerSubmittedAt: string; createdAt: string; fields: Record<string, string> }
@@ -105,9 +107,11 @@ const BINDINGS: ReadonlyArray<readonly [string, string]> = [
   ['project.certificateNumber', 'Proiect: Număr certificat'], ['project.certificateDate', 'Proiect: Data certificatului'],
 ]
 
-export function boundValue(binding: string | undefined, connection?: ConnectionFormOption, project?: ProjectFormOption, identity?: IdentityCardRecord) {
+export function boundValue(binding: string | undefined, connection?: ConnectionFormOption, project?: ProjectFormOption, identity?: IdentityCardRecord, reception?: ConnectionReceptionDto) {
   if (!binding) return ''
   if (binding === 'system.today') return todayInBucharest()
+  if (reception) return receptionBoundValue(binding, reception) ?? ''
+  if (binding.startsWith('reception.')) return ''
   if (binding === 'identity.seriesNumber') return identity ? [identity.series, identity.number].filter(Boolean).join(' ') : ''
   if (binding.startsWith('identity.')) return identity?.[binding.replace('identity.', '') as keyof IdentityCardRecord] as string || ''
   if (binding.startsWith('project.')) return project?.[binding.replace('project.', '') as keyof ProjectFormOption] || ''
@@ -143,7 +147,7 @@ function PdfCanvas({ pdf, pageNumber }: { pdf: any; pageNumber: number }) {
   return <canvas ref={ref} className="block h-auto w-full bg-white" />
 }
 
-export function PdfRequestEditor({ template, initialSubmission, defaultSource, connections, projects, identityCards, borderouri, canManage, onOpenProjectRegistry, onClose }: {
+export function PdfRequestEditor({ template, initialSubmission, defaultSource, connections, projects, identityCards, borderouri, receptions, canManage, onOpenProjectRegistry, onClose }: {
   template: FormTemplateDto
   initialSubmission?: FormSubmissionDto
   defaultSource?: string
@@ -151,6 +155,7 @@ export function PdfRequestEditor({ template, initialSubmission, defaultSource, c
   projects: ProjectFormOption[]
   identityCards: IdentityCardRecord[]
   borderouri: DeerBorderouDto[]
+  receptions?: ConnectionReceptionDto[]
   canManage: boolean
   onOpenProjectRegistry?: () => void
   onClose: () => void
@@ -158,10 +163,15 @@ export function PdfRequestEditor({ template, initialSubmission, defaultSource, c
   const router = useRouter()
   const { tr } = useLanguage()
   const isDeer = template.category === 'DEER'
+  const isReception = receptions !== undefined
   const caseDocumentKind = deerDocumentKindForTemplate(template)
   const connectionDocumentType = template.documentPathname === 'connection-document:contract' ? 'contract' : null
   const defaultConnection = isDeer && defaultSource?.startsWith('connection:') ? connections.find((item) => item.id === defaultSource.slice(11)) : undefined
   const defaultProject = isDeer && defaultSource?.startsWith('project:') ? projects.find((item) => item.id === defaultSource.slice(8)) : undefined
+  const initialSource = initialSubmission?.sourceId && initialSubmission.sourceType
+    ? `${initialSubmission.sourceType.toLowerCase()}:${initialSubmission.sourceId}`
+    : defaultSource || ''
+  const initialReception = initialSource.startsWith('reception:') ? receptions?.find((item) => item.id === initialSource.slice(10)) : undefined
   const [pdf, setPdf] = useState<any>(null)
   const [pageCount, setPageCount] = useState(0)
   const [fields, setFields] = useState<FormField[]>(() => initialSubmission?.fieldSchema?.length ? initialSubmission.fieldSchema : template.fieldSchema)
@@ -171,12 +181,13 @@ export function PdfRequestEditor({ template, initialSubmission, defaultSource, c
   const [selectedStampId, setSelectedStampId] = useState('')
   const [values, setValues] = useState<Record<string, string>>(() => {
     const saved = initialSubmission?.values || {}
-    return { ...saved, ...Object.fromEntries((initialSubmission?.fieldSchema?.length ? initialSubmission.fieldSchema : template.fieldSchema).map((field) => [field.id, saved[field.id] ?? (field.binding === 'system.today' ? todayInBucharest() : boundValue(field.binding, defaultConnection, defaultProject) || field.defaultValue || '')])) }
+    return { ...saved, ...Object.fromEntries((initialSubmission?.fieldSchema?.length ? initialSubmission.fieldSchema : template.fieldSchema).map((field) => [field.id, saved[field.id] ?? (boundValue(field.binding, defaultConnection, defaultProject, undefined, initialReception) || field.defaultValue || '')])) }
   })
-  const [sourceId, setSourceId] = useState(initialSubmission?.sourceId ? `${initialSubmission.sourceType?.toLowerCase()}:${initialSubmission.sourceId}` : defaultSource || '')
+  const [sourceId, setSourceId] = useState(initialSource)
   const hasDeerSource = sourceId.startsWith('connection:') || sourceId.startsWith('project:')
   const [submissionId, setSubmissionId] = useState(initialSubmission?.id || '')
-  const [title, setTitle] = useState(initialSubmission?.title || (defaultConnection ? `${template.title} - ${defaultConnection.fields.Beneficiar || defaultConnection.nib}` : defaultProject ? `${template.title} - ${defaultProject.beneficiary || defaultProject.name}` : template.title))
+  const defaultSubject = initialReception?.beneficiary || defaultConnection?.fields.Beneficiar || defaultConnection?.nib || defaultProject?.beneficiary || defaultProject?.name
+  const [title, setTitle] = useState(initialSubmission?.title || (defaultSubject ? `${template.title} - ${defaultSubject}` : template.title))
   const [layoutMode, setLayoutMode] = useState(false)
   const [selectedId, setSelectedId] = useState('')
   const [activePage, setActivePage] = useState(1)
@@ -275,18 +286,24 @@ export function PdfRequestEditor({ template, initialSubmission, defaultSource, c
 
   function chooseSource(value: string) {
     setSourceId(value)
-    const [kind, id] = value.split(':')
+    const [kind, ...idParts] = value.split(':')
+    const id = idParts.join(':')
     const connection = kind === 'connection' ? connections.find((item) => item.id === id) : undefined
     const project = kind === 'project' ? projects.find((item) => item.id === id) : undefined
     const identity = kind === 'identity' ? identityCards.find((item) => item.id === id) : connection ? identityCards.find((item) => item.connectionCaseId === connection.id) : undefined
-    if (!connection && !project && !identity) return
+    const reception = kind === 'reception' ? receptions?.find((item) => item.id === id) : undefined
+    if (!connection && !project && !identity && !isReception) return
     setValues((current) => {
       const next = { ...current }
-      for (const field of fields) if (field.binding) next[field.id] = boundValue(field.binding, connection, project, identity) || next[field.id] || ''
+      for (const field of fields) {
+        if (!field.binding) continue
+        const value = boundValue(field.binding, connection, project, identity, reception)
+        next[field.id] = isReception ? value : value || next[field.id] || ''
+      }
       return next
     })
-    const subject = connection?.fields.Beneficiar || connection?.nib || project?.beneficiary || project?.name || identity?.fullName
-    if (!submissionId && subject) setTitle(`${template.title} - ${subject}`)
+    const subject = reception?.beneficiary || connection?.fields.Beneficiar || connection?.nib || project?.beneficiary || project?.name || identity?.fullName
+    if (!submissionId && (subject || isReception)) setTitle(subject ? `${template.title} - ${subject}` : template.title)
   }
 
   function startDrag(event: React.PointerEvent, field: FormField, kind: 'move' | 'resize') {
@@ -388,7 +405,9 @@ export function PdfRequestEditor({ template, initialSubmission, defaultSource, c
         const result = await saved.json().catch(() => ({}))
         if (!saved.ok) throw new Error(result.error || 'Poziția din completarea acestui dosar nu a putut fi salvată.')
       }
-      setSaveNotice(isDeer && submissionId ? 'Șablonul și pozițiile acestui dosar au fost salvate.' : 'Șablonul a fost salvat. Pentru a apărea la „Completări salvate”, alege un dosar și apasă „Salvează completarea”.')
+      if (isDeer && submissionId) setSaveNotice('Șablonul și pozițiile acestui dosar au fost salvate.')
+      else if (isReception) setSaveNotice('Șablonul a fost salvat.')
+      else setSaveNotice('Șablonul a fost salvat. Pentru a apărea la „Completări salvate”, alege un dosar și apasă „Salvează completarea”.')
       router.refresh()
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Modelul nu a putut fi salvat.') }
     finally { setBusy('') }
@@ -506,13 +525,24 @@ export function PdfRequestEditor({ template, initialSubmission, defaultSource, c
   const selectedConnection = useMemo(() => sourceId.startsWith('connection:') ? connections.find((item) => item.id === sourceId.slice(11)) : undefined, [connections, sourceId])
   const selectedProject = useMemo(() => sourceId.startsWith('project:') ? projects.find((item) => item.id === sourceId.slice(8)) : undefined, [projects, sourceId])
   const selectedIdentity = useMemo(() => sourceId.startsWith('identity:') ? identityCards.find((item) => item.id === sourceId.slice(9)) : selectedConnection ? identityCards.find((item) => item.connectionCaseId === selectedConnection.id) : undefined, [identityCards, selectedConnection, sourceId])
+  const selectedReception = sourceId.startsWith('reception:') ? receptions?.find((item) => item.id === sourceId.slice(10)) : undefined
+  const bindings = isReception ? [...BINDINGS.slice(0, 2), ...RECEPTION_FORM_BINDINGS, ...BINDINGS.slice(2)] : BINDINGS
+
+  function changeFieldBinding(binding: string) {
+    if (!selected) return
+    updateField({ binding: binding || undefined, ...(binding ? { defaultValue: undefined } : {}) })
+    const value = boundValue(binding, selectedConnection, selectedProject, selectedIdentity, selectedReception)
+    if (value || (isReception && binding)) setValues((all) => ({ ...all, [selected.id]: value }))
+  }
 
   return <div className="fixed inset-0 z-[80] flex flex-col bg-[#eef4f8]">
     <header className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-4 py-3 shadow-sm">
       <button className="round-action mr-1" onClick={onClose}><X size={18}/></button>
       <input className="min-w-[260px] flex-1 border-0 bg-transparent text-lg font-bold text-[#082b4d] outline-none" value={title} onChange={(e) => setTitle(e.target.value)}/>
-      <select className="input-field !w-auto min-w-[290px] !py-2" value={sourceId} disabled={isDeer} title={isDeer ? 'Pentru alt dosar, închide editorul și alege-l din lista DEER.' : undefined} onChange={(e) => chooseSource(e.target.value)}>
+      <select className="input-field min-w-0 max-w-full sm:min-w-[290px] !w-auto !py-2" aria-label="Sursa datelor pentru completare" value={sourceId} disabled={isDeer} title={isDeer ? 'Pentru alt dosar, închide editorul și alege-l din lista DEER.' : undefined} onChange={(e) => chooseSource(e.target.value)}>
         <option value="">{isDeer ? 'Alege dosarul DEER' : tr('Fără legătură - completare manuală')}</option>
+        {isReception && sourceId && !selectedReception && !selectedConnection && !selectedProject && !selectedIdentity && <option value={sourceId}>Sursă salvată (indisponibilă)</option>}
+        {!!receptions?.length && <optgroup label="Recepții">{receptions.map((item) => <option key={item.id} value={`reception:${item.id}`}>{item.year}/{item.orderNumber} · {item.beneficiary || 'Fără beneficiar'}{item.approvalNumber ? ` · Aviz ${item.approvalNumber}` : ''}</option>)}</optgroup>}
         <optgroup label={tr('Branșamente')}>{connections.map((item) => <option key={item.id} value={`connection:${item.id}`}>{item.nib} - {item.fields.Beneficiar || tr('Fără beneficiar')}</option>)}</optgroup>
         {!isDeer && <optgroup label="Cărți de identitate">{identityCards.map((item) => <option key={item.id} value={`identity:${item.id}`}>{item.fullName} - {[item.series, item.number].filter(Boolean).join(' ') || 'fără serie'}</option>)}</optgroup>}
         <optgroup label={tr('Proiecte')}>{projects.map((item) => <option key={item.id} value={`project:${item.id}`}>{item.name} - {item.beneficiary || tr('Fără beneficiar')}</option>)}</optgroup>
@@ -521,10 +551,10 @@ export function PdfRequestEditor({ template, initialSubmission, defaultSource, c
       {canManage && <button className={`btn-secondary inline-flex items-center gap-2 !py-2 ${layoutMode ? '!border-[#197fb5] !bg-[#edf7fc]' : ''}`} onClick={() => setLayoutMode((value) => !value)}><Settings2 size={16}/> {tr('Poziționare')}</button>}
       {canManage && <button className="btn-secondary inline-flex items-center gap-2 !py-2" onClick={addField}><Plus size={16}/> {tr('Câmp')}</button>}
       {canManage && <button className="btn-secondary inline-flex items-center gap-2 !py-2" onClick={addTodayField}><Plus size={16}/> Data de azi</button>}
-      {canManage && isDeer && <button className="btn-secondary inline-flex items-center gap-2 !py-2" disabled={!!busy} onClick={saveModel} title="Păstrează câmpurile și ștampilele pentru toate completările viitoare">{busy === 'model' ? <Loader2 size={16} className="animate-spin"/> : <Save size={16}/>} Salvează șablonul</button>}
+      {canManage && (isDeer || isReception) && <button className="btn-secondary inline-flex items-center gap-2 !py-2" disabled={!!busy} onClick={saveModel} title="Păstrează configurarea pentru toate completările viitoare">{busy === 'model' ? <Loader2 size={16} className="animate-spin"/> : <Save size={16}/>} Salvează șablonul</button>}
       {isDeer && sourceId.startsWith('project:') && onOpenProjectRegistry && <button type="button" className="btn-secondary !py-2" onClick={onOpenProjectRegistry}>Registru DEER</button>}
       {isDeer && <><select className="input-field !w-auto !py-2" aria-label="Alege semnătura sau ștampila" value={stampKey} onChange={(event) => setStampKey(event.target.value)}>{DEER_STAMPS.map((stamp) => <option key={stamp.key} value={stamp.key}>{stamp.label}</option>)}</select><select className="input-field !w-auto !py-2" aria-label="Pagina pe care adaugi semnătura" value={activePage} onChange={(event) => showPage(Number(event.target.value))}>{Array.from({ length: pageCount }, (_, index) => <option key={index + 1} value={index + 1}>Semnătură: pagina {index + 1}</option>)}</select><button className="btn-secondary inline-flex items-center gap-2 !py-2" disabled={!!busy || !pdf} onClick={addStamp}><Stamp size={16}/> Adaugă semnătură / ștampilă</button></>}
-      <button className="btn-secondary inline-flex items-center gap-2 !py-2" disabled={!!busy || (isDeer && !hasDeerSource)} onClick={() => saveSubmission()}>{busy === 'save' ? <Loader2 className="animate-spin" size={16}/> : <Save size={16}/>} {isDeer ? 'Salvează completarea' : tr('Salvează')}</button>
+      <button className="btn-secondary inline-flex items-center gap-2 !py-2" disabled={!!busy || (isDeer && !hasDeerSource)} onClick={() => saveSubmission()}>{busy === 'save' ? <Loader2 className="animate-spin" size={16}/> : <Save size={16}/>} {isDeer || isReception ? 'Salvează completarea' : tr('Salvează')}</button>
       <button className="btn-secondary inline-flex items-center gap-2 !py-2" disabled={!!busy || !pdf || (isDeer && !hasDeerSource)} onClick={() => downloadOrPrint(false)}><Download size={16}/> PDF</button>
       <select className="input-field !w-auto !py-2" aria-label={tr('Pagina pentru print')} value={printPage} onChange={(event) => setPrintPage(Number(event.target.value))}>
         {Array.from({ length: pageCount }, (_, index) => <option key={index + 1} value={index + 1}>{tr('Pagina')} {index + 1}</option>)}
@@ -566,7 +596,7 @@ export function PdfRequestEditor({ template, initialSubmission, defaultSource, c
         <div className="mb-4 flex items-center gap-2"><Link2 size={17} className="text-[#197fb5]"/><b className="text-sm text-[#082b4d]">{tr('Configurare câmp')}</b></div>
         {!selected ? <p className="text-sm leading-6 text-slate-500">{tr('Selectează un câmp de pe PDF sau adaugă unul nou.')}</p> : <div className="space-y-4">
           <label className="block text-xs font-bold text-slate-500">{tr('Denumire')}<input className="input-field mt-1 w-full" value={selected.label} onChange={(e) => updateField({ label: e.target.value })}/></label>
-          <label className="block text-xs font-bold text-slate-500">{tr('Preia automat din')}<select className="input-field mt-1 w-full" value={selected.binding || ''} onChange={(e) => { updateField({ binding: e.target.value || undefined, ...(e.target.value ? { defaultValue: undefined } : {}) }); const value = boundValue(e.target.value, selectedConnection, selectedProject, selectedIdentity); if (value) setValues((all) => ({ ...all, [selected.id]: value })) }}>{BINDINGS.map(([value, label]) => <option key={value} value={value}>{tr(label)}</option>)}</select></label>
+          <label className="block text-xs font-bold text-slate-500">{tr('Preia automat din')}<select className="input-field mt-1 w-full" value={selected.binding || ''} onChange={(e) => changeFieldBinding(e.target.value)}>{bindings.map(([value, label]) => <option key={value} value={value}>{tr(label)}</option>)}</select></label>
           {!selected.binding && <div className="rounded-xl border border-blue-100 bg-blue-50 p-3"><label className="flex items-center gap-2 text-sm font-bold text-[#0d5d8b]"><input type="checkbox" checked={selected.defaultValue !== undefined} onChange={(e) => updateField({ defaultValue: e.target.checked ? values[selected.id] || '' : undefined })}/> Păstrează textul în șablon</label><p className="mt-1 text-xs leading-5 text-slate-500">Textul introdus în câmp va apărea automat la următoarele completări după „Salvează ca model”.</p></div>}
           <div className="grid grid-cols-2 gap-3"><label className="text-xs font-bold text-slate-500">{tr('Pagina')}<input type="number" min={1} max={pageCount || 50} className="input-field mt-1 w-full" value={selected.page} onChange={(e) => updateField({ page: Number(e.target.value) || 1 })}/></label><label className="text-xs font-bold text-slate-500">{tr('Font')}<input type="number" min={6} max={40} className="input-field mt-1 w-full" value={selected.fontSize} onChange={(e) => updateField({ fontSize: Number(e.target.value) || 12 })}/></label></div>
           <label className="flex items-center gap-2 text-sm font-bold text-slate-700"><input type="checkbox" checked={!!selected.bold} onChange={(e) => updateField({ bold: e.target.checked })}/> Text îngroșat (Bold)</label>

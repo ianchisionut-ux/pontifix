@@ -33,8 +33,8 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
   if (!parsed.success) return NextResponse.json({ error: 'Datele modelului sunt invalide.' }, { status: 400 })
   await ensureFormStorage(businessId)
   const { id } = await params
-  const exists = await prisma.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "FormTemplate" WHERE "id"=${id} AND "businessId"=${businessId} AND "deletedAt" IS NULL LIMIT 1`
-  if (!exists[0]) return NextResponse.json({ error: 'Model inexistent.' }, { status: 404 })
+  const [template] = await prisma.$queryRaw<Array<{ category: string }>>`SELECT "category" FROM "FormTemplate" WHERE "id"=${id} AND "businessId"=${businessId} AND "deletedAt" IS NULL LIMIT 1`
+  if (!template) return NextResponse.json({ error: 'Model inexistent.' }, { status: 404 })
   if (parsed.data.title) {
     await prisma.$executeRaw`UPDATE "FormTemplate" SET "title"=${parsed.data.title}, "updatedAt"=CURRENT_TIMESTAMP WHERE "id"=${id} AND "businessId"=${businessId} AND "category"='DEER'`
   }
@@ -47,7 +47,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
   if (parsed.data.stampSchema) {
     await prisma.$executeRaw`UPDATE "FormTemplate" SET "stampSchema"=${JSON.stringify(parsed.data.stampSchema)}::jsonb, "updatedAt"=CURRENT_TIMESTAMP WHERE "id"=${id} AND "businessId"=${businessId}`
   }
-  revalidatePath('/dashboard/formulare')
+  revalidatePath(template.category === 'RECEPTIE' ? '/dashboard/bransamente' : '/dashboard/formulare')
   return NextResponse.json({ success: true })
 }
 

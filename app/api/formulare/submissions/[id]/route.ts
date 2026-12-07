@@ -11,8 +11,15 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
   if ((session as any)?.role === 'STAFF') return NextResponse.json({ error: 'Cont cu acces doar pentru vizualizare.' }, { status: 403 })
   await ensureFormStorage(businessId)
   const { id } = await params
-  const changed = Number(await prisma.$executeRaw`DELETE FROM "FormSubmission" WHERE "id"=${id} AND "businessId"=${businessId}`)
-  if (!changed) return NextResponse.json({ error: 'Completarea nu există.' }, { status: 404 })
-  revalidatePath('/dashboard/formulare')
+  const [deleted] = await prisma.$queryRaw<Array<{ category: string | null }>>`
+    DELETE FROM "FormSubmission" AS submission
+    WHERE submission."id"=${id} AND submission."businessId"=${businessId}
+    RETURNING (
+      SELECT template."category" FROM "FormTemplate" AS template
+      WHERE template."id"=submission."formTemplateId" AND template."businessId"=submission."businessId"
+    ) AS "category"
+  `
+  if (!deleted) return NextResponse.json({ error: 'Completarea nu există.' }, { status: 404 })
+  revalidatePath(deleted.category === 'RECEPTIE' ? '/dashboard/bransamente' : '/dashboard/formulare')
   return NextResponse.json({ success: true })
 }

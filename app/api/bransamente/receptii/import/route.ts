@@ -4,6 +4,17 @@ import { prisma } from '@/lib/prisma'
 import { getConnectionAccess } from '@/lib/connection-access'
 import { ensureConnectionReceptionStorage } from '@/lib/connection-reception-storage'
 
+type ImportPosition = { year: number; orderNumber: number }
+type ImportedReception = ImportPosition & {
+  workType: string; beneficiary: string; location: string; lot: string
+  approvalNumber: string; expirationDate: string; received: boolean
+}
+type ExistingReception = ImportPosition & { id: string; sourceKey: string }
+
+function positionKey({ year, orderNumber }: ImportPosition) {
+  return `${year}/${orderNumber}`
+}
+
 function cellText(value: ExcelJS.CellValue) {
   if (value == null) return ''
   if (value instanceof Date) return value.toLocaleDateString('ro-RO')
@@ -30,7 +41,7 @@ export async function POST(request: NextRequest) {
   if (!sheet) return NextResponse.json({ error: 'Fișierul nu conține nicio foaie.' }, { status: 400 })
 
   let currentYear = 2022
-  const rows: Array<Record<string, string | number | boolean>> = []
+  const rows: ImportedReception[] = []
   sheet.eachRow((row, rowNumber) => {
     if (rowNumber === 1) return
     const first = cellText(row.getCell(1).value)
@@ -46,7 +57,6 @@ export async function POST(request: NextRequest) {
     if (!Number.isFinite(orderNumber)) return
     const receivedText = cellText(row.getCell(8).value).toLocaleLowerCase('ro-RO')
     rows.push({
-      sourceRow: rowNumber,
       year: currentYear,
       orderNumber,
       workType: cellText(row.getCell(2).value),
@@ -60,31 +70,73 @@ export async function POST(request: NextRequest) {
   })
   if (!rows.length) return NextResponse.json({ error: 'Nu am găsit poziții valide în registru.' }, { status: 400 })
 
+  const inputPositions = new Set<string>()
+  for (const row of rows) {
+    const position = positionKey(row)
+    if (inputPositions.has(position)) return NextResponse.json({ error: `Poziția ${position} apare de mai multe ori în fișierul Excel.` }, { status: 400 })
+    inputPositions.add(position)
+  }
+
   await ensureConnectionReceptionStorage(access.businessId)
-  await prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`DELETE FROM "ConnectionReception" WHERE "businessId"=${access.businessId} AND "sourceKey" LIKE 'Receptii.xlsx:%'`
+  const duplicate = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`connection-reception-import:${access.businessId}`}))`
+    const previousRows = await tx.$queryRaw<ExistingReception[]>`
+      SELECT "id", "sourceKey", "year", "orderNumber"
+      FROM "ConnectionReception"
+      WHERE "businessId"=${access.businessId} AND "sourceKey" LIKE 'Receptii.xlsx:%'
+      FOR UPDATE
+    `
+    const retained = new Map<string, ExistingReception>()
+    const removedIds: string[] = []
+    for (const row of previousRows) {
+      const position = positionKey(row)
+      if (!inputPositions.has(position)) {
+        removedIds.push(row.id)
+        continue
+      }
+      if (retained.has(position)) return position
+      retained.set(position, row)
+    }
+
+    // Keep saved PDFs linked to the same register position when Excel rows move.
+    const incomingRows = rows.map((row) => {
+      const previous = retained.get(positionKey(row))
+      const id = previous?.id ?? crypto.randomUUID()
+      return { ...row, id, sourceKey: previous?.sourceKey ?? `Receptii.xlsx:${id}` }
+    })
+
+    if (removedIds.length) {
+      await tx.$executeRaw`
+        DELETE FROM "ConnectionReception"
+        WHERE "businessId"=${access.businessId} AND "sourceKey" LIKE 'Receptii.xlsx:%'
+          AND "id" IN (SELECT value FROM jsonb_array_elements_text(${JSON.stringify(removedIds)}::jsonb))
+      `
+    }
     await tx.$executeRaw`
       INSERT INTO "ConnectionReception" (
         "id", "businessId", "sourceKey", "year", "orderNumber", "workType", "beneficiary",
         "location", "lot", "approvalNumber", "expirationDate", "received", "receivedAt", "notes"
       )
       SELECT
-        ${access.businessId} || ':reception:' || source."sourceRow"::text,
-        ${access.businessId}, 'Receptii.xlsx:' || source."sourceRow"::text,
+        source."id", ${access.businessId}, source."sourceKey",
         source."year", source."orderNumber", source."workType", source."beneficiary",
         source."location", source."lot", source."approvalNumber", source."expirationDate",
         source."received", CASE WHEN source."received" THEN CURRENT_TIMESTAMP ELSE NULL END, ''
-      FROM jsonb_to_recordset(CAST(${JSON.stringify(rows)} AS jsonb)) AS source(
-        "sourceRow" INTEGER, "year" INTEGER, "orderNumber" INTEGER, "workType" TEXT,
+      FROM jsonb_to_recordset(CAST(${JSON.stringify(incomingRows)} AS jsonb)) AS source(
+        "id" TEXT, "sourceKey" TEXT, "year" INTEGER, "orderNumber" INTEGER, "workType" TEXT,
         "beneficiary" TEXT, "location" TEXT, "lot" TEXT, "approvalNumber" TEXT,
         "expirationDate" TEXT, "received" BOOLEAN
       )
-      ON CONFLICT ("businessId", "sourceKey") DO UPDATE SET
-        "year"=EXCLUDED."year", "orderNumber"=EXCLUDED."orderNumber", "workType"=EXCLUDED."workType",
+      ON CONFLICT ("id") DO UPDATE SET
+        "workType"=EXCLUDED."workType",
         "beneficiary"=EXCLUDED."beneficiary", "location"=EXCLUDED."location", "lot"=EXCLUDED."lot",
         "approvalNumber"=EXCLUDED."approvalNumber", "expirationDate"=EXCLUDED."expirationDate",
-        "received"=EXCLUDED."received", "receivedAt"=EXCLUDED."receivedAt", "updatedAt"=CURRENT_TIMESTAMP
+        "received"=EXCLUDED."received",
+        "receivedAt"=CASE WHEN EXCLUDED."received" THEN COALESCE("ConnectionReception"."receivedAt", EXCLUDED."receivedAt") ELSE NULL END,
+        "updatedAt"=CURRENT_TIMESTAMP
     `
+    return null
   })
+  if (duplicate) return NextResponse.json({ error: `Poziția ${duplicate} apare de mai multe ori în registru. Corectează duplicatul înainte de import.` }, { status: 409 })
   return NextResponse.json({ success: true, imported: rows.length })
 }

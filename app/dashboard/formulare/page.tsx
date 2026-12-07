@@ -27,7 +27,12 @@ export default async function FormsPage() {
   const submissionRowsPromise = canAccessIdentityData
     ? prisma.$queryRaw<SubmissionRow[]>`
         SELECT "id", "formTemplateId", "title", "sourceType", "sourceId", "values", "fieldSchema", "stampSchema", "createdAt", "updatedAt"
-        FROM "FormSubmission" WHERE "businessId"=${businessId} ORDER BY "updatedAt" DESC`
+        FROM "FormSubmission"
+        WHERE "businessId"=${businessId}
+          AND "formTemplateId" NOT IN (
+            SELECT "id" FROM "FormTemplate" WHERE "businessId"=${businessId} AND "category"='RECEPTIE'
+          )
+        ORDER BY "updatedAt" DESC`
     : prisma.$queryRaw<SubmissionRow[]>`
         SELECT "id", "formTemplateId", "title",
           NULL::text AS "sourceType", NULL::text AS "sourceId",
@@ -35,6 +40,9 @@ export default async function FormsPage() {
           "createdAt", "updatedAt"
         FROM "FormSubmission"
         WHERE "businessId"=${businessId}
+          AND "formTemplateId" NOT IN (
+            SELECT "id" FROM "FormTemplate" WHERE "businessId"=${businessId} AND "category"='RECEPTIE'
+          )
           AND COALESCE(UPPER(BTRIM("sourceType")), '') NOT LIKE 'IDENTITY%'
           AND COALESCE(UPPER(BTRIM("sourceType")), '') <> 'CI'
         ORDER BY "updatedAt" DESC`
@@ -42,7 +50,9 @@ export default async function FormsPage() {
   const [formRows, submissionRows, connectionRows, projectRows, identityCards, borderouRows, projectDeerRegistry] = await Promise.all([
     prisma.$queryRaw<Array<Omit<FormTemplateDto, 'updatedAt' | 'deletedAt'> & { updatedAt: Date; deletedAt: Date | null }>>`
       SELECT "id", "title", "category", "documentPathname", "documentName", "deerDocumentKind", "sortOrder", "fieldSchema", "stampSchema", "updatedAt", "deletedAt"
-      FROM "FormTemplate" WHERE "businessId"=${businessId} ORDER BY "category", "sortOrder", "createdAt"`,
+      FROM "FormTemplate"
+      WHERE "businessId"=${businessId} AND "category"<>'RECEPTIE'
+      ORDER BY "category", "sortOrder", "createdAt"`,
     submissionRowsPromise,
     prisma.$queryRaw<Array<{ id: string; nib: string; sequenceNumber: number; status: string; deerSubmittedAt: Date | null; createdAt: Date; fields: Record<string, string> }>>`
       SELECT "id", "nib", "sequenceNumber", "status", "deerSubmittedAt", "createdAt", "fields" FROM "ConnectionCase" WHERE "businessId"=${businessId} ORDER BY "sequenceNumber" DESC`,

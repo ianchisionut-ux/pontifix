@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { auth } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { ensureFormStorage } from '@/lib/ensure-form-storage'
+import { ensureConnectionReceptionStorage } from '@/lib/connection-reception-storage'
 
 const field = z.object({
   id: z.string().min(1).max(100), label: z.string().max(180), page: z.number().int().min(1).max(50),
@@ -31,10 +32,27 @@ export async function POST(request: NextRequest) {
   const parsed = schema.safeParse(await request.json())
   if (!parsed.success) return NextResponse.json({ error: 'Datele cererii sunt invalide.' }, { status: 400 })
   await ensureFormStorage(businessId)
-  const template = await prisma.$queryRaw<Array<{ id: string; category: string; deletedAt: Date | null }>>`SELECT "id", "category", "deletedAt" FROM "FormTemplate" WHERE "id"=${parsed.data.formTemplateId} AND "businessId"=${businessId} LIMIT 1`
-  if (!template[0]) return NextResponse.json({ error: 'Model inexistent.' }, { status: 404 })
-  if (template[0].deletedAt && !parsed.data.id) return NextResponse.json({ error: 'Șablonul a fost șters. Se pot modifica doar completările existente.' }, { status: 410 })
-  if (template[0].category === 'DEER') {
+  const [template] = await prisma.$queryRaw<Array<{ category: string; deletedAt: Date | null }>>`SELECT "category", "deletedAt" FROM "FormTemplate" WHERE "id"=${parsed.data.formTemplateId} AND "businessId"=${businessId} LIMIT 1`
+  if (!template) return NextResponse.json({ error: 'Model inexistent.' }, { status: 404 })
+  if (template.deletedAt && !parsed.data.id) return NextResponse.json({ error: 'Șablonul a fost șters. Se pot modifica doar completările existente.' }, { status: 410 })
+  if (parsed.data.sourceType === 'RECEPTION') {
+    if (template.category !== 'RECEPTIE' || !parsed.data.sourceId) {
+      return NextResponse.json({ error: 'Alege o poziție din registrul de recepții.' }, { status: 400 })
+    }
+    await ensureConnectionReceptionStorage(businessId)
+    const [reference] = await prisma.$queryRaw<Array<{ available: boolean }>>`
+      SELECT EXISTS (
+        SELECT 1 FROM "ConnectionReception" WHERE "id"=${parsed.data.sourceId} AND "businessId"=${businessId}
+      ) OR EXISTS (
+        SELECT 1 FROM "FormSubmission"
+        WHERE "id"=${parsed.data.id ?? ''} AND "businessId"=${businessId}
+          AND "formTemplateId"=${parsed.data.formTemplateId}
+          AND "sourceType"='RECEPTION' AND "sourceId"=${parsed.data.sourceId}
+      ) AS "available"
+    `
+    if (!reference?.available) return NextResponse.json({ error: 'Poziția nu există în registrul de recepții.' }, { status: 404 })
+  }
+  if (template.category === 'DEER') {
     const sourceId = parsed.data.sourceId || ''
     if (parsed.data.sourceType === 'CONNECTION') {
       const rows = await prisma.$queryRaw<Array<{ id: string }>>`SELECT "id" FROM "ConnectionCase" WHERE "id"=${sourceId} AND "businessId"=${businessId} LIMIT 1`
@@ -51,6 +69,6 @@ export async function POST(request: NextRequest) {
   } else {
     await prisma.$executeRaw`INSERT INTO "FormSubmission" ("id","businessId","formTemplateId","title","sourceType","sourceId","values","fieldSchema","stampSchema") VALUES (${id},${businessId},${parsed.data.formTemplateId},${parsed.data.title},${parsed.data.sourceType || null},${parsed.data.sourceId || null},${JSON.stringify(parsed.data.values)}::jsonb,${JSON.stringify(parsed.data.fieldSchema)}::jsonb,${JSON.stringify(parsed.data.stampSchema)}::jsonb)`
   }
-  revalidatePath('/dashboard/formulare')
+  revalidatePath(template.category === 'RECEPTIE' ? '/dashboard/bransamente' : '/dashboard/formulare')
   return NextResponse.json({ id })
 }

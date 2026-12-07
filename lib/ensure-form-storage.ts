@@ -2,8 +2,11 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import type { DeerDocumentKind } from '@/lib/deer-borderou-shared'
 
+const RECEPTION_PDF_SLUG = 'proces-verbal-receptie-terminarea-lucrarilor'
+const RECEPTION_PDF_FILENAME = `${RECEPTION_PDF_SLUG}.pdf`
+
 const INITIAL_FORMS = [
-  ['proces-verbal-receptie-terminarea-lucrarilor', 'Proces-verbal de recepție la terminarea lucrărilor', 'proces-verbal-receptie-terminarea-lucrarilor.pdf'],
+  [RECEPTION_PDF_SLUG, 'Proces-verbal de recepție la terminarea lucrărilor', RECEPTION_PDF_FILENAME],
   ['buletin-verificare-prize-pamant', 'Buletin de verificare - prize de pământ', 'buletin-verificare-prize-pamant.pdf'],
   ['declaratie-conformitate-calitatea-lucrarilor', 'Declarație de conformitate privind calitatea lucrărilor', 'declaratie-conformitate-calitatea-lucrarilor.pdf'],
   ['proces-verbal-receptie-lucrari-ascunse', 'Proces-verbal de recepție calitativă a lucrărilor ascunse', 'proces-verbal-receptie-lucrari-ascunse.pdf'],
@@ -102,10 +105,13 @@ export async function ensureFormStorage(businessId: string) {
     ...INITIAL_FORMS.map(([slug, title, filename], index) => Prisma.sql`(${`${businessId}:formular:${slug}`}, ${businessId}, ${title}, 'FORMULAR', ${`asset:${filename}`}, ${filename}, ${index}, '[]'::jsonb)`),
     ...REQUESTS.map(([slug, title, filename, fields], index) => Prisma.sql`(${`${businessId}:cerere:${slug}`}, ${businessId}, ${title}, 'CERERE', ${`asset:${filename}`}, ${filename}, ${index}, ${JSON.stringify(fields)}::jsonb)`),
   ]
-  await prisma.$executeRaw(Prisma.sql`
-    INSERT INTO "FormTemplate" ("id", "businessId", "title", "category", "documentPathname", "documentName", "sortOrder", "fieldSchema")
-    VALUES ${Prisma.join(rows)} ON CONFLICT ("id") DO NOTHING
-  `)
+  await Promise.all([
+    prisma.$executeRaw(Prisma.sql`
+      INSERT INTO "FormTemplate" ("id", "businessId", "title", "category", "documentPathname", "documentName", "sortOrder", "fieldSchema")
+      VALUES ${Prisma.join(rows)} ON CONFLICT ("id") DO NOTHING
+    `),
+    ensureReceptionTemplates(businessId),
+  ])
   await prisma.$executeRaw`
     INSERT INTO "FormTemplate" ("id", "businessId", "title", "category", "documentPathname", "documentName", "deerDocumentKind", "sortOrder")
     SELECT ${`${businessId}:deer:instiintare-bmp`}, ${businessId}, 'Înștiințare montare BMP', 'DEER', 'case-document:INSTIINTARE_BMP', 'PDF primit de la DEER', 'INSTIINTARE_BMP', 100
@@ -123,8 +129,91 @@ export async function ensureFormStorage(businessId: string) {
   `
 }
 
+const receptionTemplatesReady = new Map<string, Promise<void>>()
+
+function ensureReceptionTemplates(businessId: string) {
+  const ready = receptionTemplatesReady.get(businessId)
+  if (ready) return ready
+  const operation = (async () => {
+    await ensureTable()
+    const fallbackId = `${businessId}:formular:${RECEPTION_PDF_SLUG}`
+    // Prefer the configured template and keep its PDF, positions and submissions.
+    // The bundled template is used when the business has no custom PV Recepție.
+    await prisma.$executeRaw`
+      WITH existing AS (
+        SELECT "id" FROM "FormTemplate"
+        WHERE "businessId"=${businessId} AND "deletedAt" IS NULL
+          AND "category" IN ('RECEPTIE', 'CERERE', 'FORMULAR')
+          AND "documentPathname"<>''
+          AND (
+            "id"=${fallbackId}
+            OR lower(translate(btrim(regexp_replace("title", '[[:space:]]+', ' ', 'g')),
+              'ăâîșşțţĂÂÎȘŞȚŢ', 'aaissttAAISSTT'))='pv receptie'
+          )
+        ORDER BY ("category"='RECEPTIE') DESC, ("id"=${fallbackId}),
+          CASE WHEN jsonb_typeof("fieldSchema")='array' THEN jsonb_array_length("fieldSchema") ELSE 0 END DESC,
+          "updatedAt" DESC, "id"
+        LIMIT 1
+      )
+      INSERT INTO "FormTemplate" ("id", "businessId", "title", "category", "documentPathname", "documentName", "sortOrder")
+      VALUES
+        (COALESCE((SELECT "id" FROM existing), ${fallbackId}), ${businessId}, 'PV Recepție', 'RECEPTIE',
+          ${`asset:${RECEPTION_PDF_FILENAME}`}, ${RECEPTION_PDF_FILENAME}, 0),
+        (${`${businessId}:receptie:pv-receptie-2`}, ${businessId}, 'PV Recepție 2', 'RECEPTIE', '', '', 1)
+      ON CONFLICT ("id") DO UPDATE SET "category"=EXCLUDED."category"
+      WHERE "FormTemplate"."category" IN ('CERERE', 'FORMULAR')
+    `
+  })().catch((error) => {
+    receptionTemplatesReady.delete(businessId)
+    throw error
+  })
+  receptionTemplatesReady.set(businessId, operation)
+  return operation
+}
+
+export async function listReceptionForms(businessId: string, canEdit: boolean): Promise<{
+  templates: FormTemplateDto[]; submissions: FormSubmissionDto[]
+}> {
+  await ensureReceptionTemplates(businessId)
+  const [templateRows, submissionRows] = await Promise.all([
+    prisma.$queryRaw<Array<Omit<FormTemplateDto, 'updatedAt' | 'deletedAt'> & { updatedAt: Date }>>`
+      SELECT "id", "title", "category", "documentPathname", "documentName", "deerDocumentKind",
+        "sortOrder", "fieldSchema", "stampSchema", "updatedAt"
+      FROM "FormTemplate"
+      WHERE "businessId"=${businessId} AND "category"='RECEPTIE' AND "deletedAt" IS NULL
+      ORDER BY ("id"=${`${businessId}:receptie:pv-receptie-2`}), "sortOrder", "createdAt"
+    `,
+    canEdit ? prisma.$queryRaw<Array<Omit<FormSubmissionDto, 'updatedAt' | 'createdAt'> & { updatedAt: Date; createdAt: Date }>>`
+      SELECT submission."id", submission."formTemplateId", submission."title", submission."sourceType",
+        submission."sourceId", submission."values", submission."fieldSchema", submission."stampSchema",
+        submission."createdAt", submission."updatedAt"
+      FROM "FormSubmission" AS submission
+      JOIN "FormTemplate" AS template
+        ON template."id"=submission."formTemplateId" AND template."businessId"=submission."businessId"
+      WHERE submission."businessId"=${businessId} AND template."category"='RECEPTIE' AND template."deletedAt" IS NULL
+      ORDER BY submission."updatedAt" DESC
+    ` : Promise.resolve([]),
+  ])
+  return {
+    templates: templateRows.map((row) => ({
+      ...row,
+      fieldSchema: Array.isArray(row.fieldSchema) ? row.fieldSchema : [],
+      stampSchema: Array.isArray(row.stampSchema) ? row.stampSchema : [],
+      updatedAt: row.updatedAt.toISOString(),
+    })),
+    submissions: submissionRows.map((row) => ({
+      ...row,
+      values: row.values || {},
+      fieldSchema: Array.isArray(row.fieldSchema) ? row.fieldSchema : [],
+      stampSchema: Array.isArray(row.stampSchema) ? row.stampSchema : [],
+      updatedAt: row.updatedAt.toISOString(),
+      createdAt: row.createdAt.toISOString(),
+    })),
+  }
+}
+
 export type FormTemplateDto = {
-  id: string; title: string; category: 'FORMULAR' | 'CERERE' | 'SEMNARE' | 'DEER'
+  id: string; title: string; category: 'FORMULAR' | 'CERERE' | 'SEMNARE' | 'DEER' | 'RECEPTIE'
   documentPathname: string; documentName: string; sortOrder: number
   deerDocumentKind?: DeerDocumentKind | null
   fieldSchema: FormField[]; stampSchema: StampPlacement[]; updatedAt: string; deletedAt?: string | null
