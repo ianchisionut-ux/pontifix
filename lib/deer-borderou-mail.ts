@@ -4,7 +4,8 @@ import { prisma } from '@/lib/prisma'
 import { decrypt } from '@/lib/crypto'
 import { getStoredEmailSettings } from '@/lib/email-settings'
 import { emailAttachmentKey, ensureDeerBorderouStorage, extractDeerEmailIdentity, findDeerAssociation, saveDeerBorderou } from '@/lib/deer-borderou'
-import { DEER_EMAIL_SENDERS, deerDocumentKindFromName, deerEmailDossierEvidence, isDatrEmailAttachment, isDeerEmailSender } from '@/lib/deer-borderou-shared'
+import { DEER_DIRECT_EMAIL_SENDERS, DEER_EMAIL_SENDERS, deerDocumentKindFromName, deerEmailDossierEvidence, deerPdfDossierEvidence, deerPvSubjectBeneficiary, isDatrEmailAttachment, isDeerEmailSender, isMultiDossierDeerDocument } from '@/lib/deer-borderou-shared'
+import { extractDeerPdfSelectableText } from '@/lib/deer-pdf-text'
 
 const MAX_PDF_BYTES = 20 * 1024 * 1024
 
@@ -39,6 +40,7 @@ export async function syncDeerBorderouri(businessId: string) {
       const subject = mail.subject || ''
       const html = typeof mail.html === 'string' ? mail.html : ''
       const messageText = `${subject}\n${mail.text || ''}\n${html.replace(/<[^>]*>/g, ' ')}\n${html}`
+      const directSender = DEER_DIRECT_EMAIL_SENDERS.some((address) => address === sender)
       for (const attachment of mail.attachments) {
         const filename = attachment.filename || ''
         if (!/\.pdf$/i.test(filename) || isDatrEmailAttachment(filename)) continue
@@ -50,15 +52,22 @@ export async function syncDeerBorderouri(businessId: string) {
           SELECT "id", "connectionId", "projectId" FROM "DeerBorderou" WHERE "businessId"=${businessId} AND "sourceKey"=${sourceKey} LIMIT 1
         `
         if (existing?.connectionId || existing?.projectId) continue
-        const evidence = deerEmailDossierEvidence(messageText, filename)
-        const { dossierNumber, beneficiary } = extractDeerEmailIdentity(messageText, evidence.dossierNumber)
-        const association = await findDeerAssociation(businessId, dossierNumber, beneficiary, evidence.labelled)
+        const multipleDossiers = directSender && isMultiDossierDeerDocument(`${subject}\n${filename}`)
+        let evidence = deerEmailDossierEvidence(messageText, filename)
+        const needsPdf = directSender && !multipleDossiers && !evidence.conflicting && !evidence.labelled
+        const pdfText = needsPdf ? await extractDeerPdfSelectableText(content) : ''
+        if (pdfText) evidence = deerPdfDossierEvidence(evidence, pdfText)
+        const dossierNumber = multipleDossiers ? '' : evidence.dossierNumber
+        const { beneficiary } = extractDeerEmailIdentity(messageText, dossierNumber)
+        const subjectBeneficiary = pdfText && !beneficiary && sender === 'irimies.dorina@distributie-energie.ro' ? deerPvSubjectBeneficiary(subject, dossierNumber) : ''
+        const recordedBeneficiary = beneficiary || subjectBeneficiary
+        const association = needsPdf && !pdfText ? null : await findDeerAssociation(businessId, dossierNumber, beneficiary, evidence.labelled, subjectBeneficiary)
         const connectionId = association?.connectionId || null
         const projectId = association?.projectId || null
         if (existing) {
           if (association) {
             const updated = await prisma.$executeRaw`
-              UPDATE "DeerBorderou" SET "connectionId"=${connectionId}, "projectId"=${projectId}, "documentKind"=${documentKind}, "dossierNumber"=${dossierNumber}, "beneficiary"=${beneficiary}
+              UPDATE "DeerBorderou" SET "connectionId"=${connectionId}, "projectId"=${projectId}, "documentKind"=${documentKind}, "dossierNumber"=${dossierNumber}, "beneficiary"=${recordedBeneficiary}
               WHERE "id"=${existing.id} AND "businessId"=${businessId} AND "source"='EMAIL' AND "connectionId" IS NULL AND "projectId" IS NULL
             `
             result.corrected += updated
@@ -67,11 +76,11 @@ export async function syncDeerBorderouri(businessId: string) {
         }
         const id = await saveDeerBorderou({
           businessId, connectionId, projectId, documentKind, documentPathname: `db:${sourceKey}`, documentData: content, documentName: filename,
-          source: 'EMAIL', sourceKey, sender, subject, dossierNumber, beneficiary,
+          source: 'EMAIL', sourceKey, sender, subject, dossierNumber, beneficiary: recordedBeneficiary,
           receivedAt: mail.date || (message.internalDate ? new Date(message.internalDate) : new Date()),
         })
         result.imported++
-        result.newDocuments.push({ id, documentName: filename, documentKind, beneficiary, dossierNumber, connectionId, projectId })
+        result.newDocuments.push({ id, documentName: filename, documentKind, beneficiary: recordedBeneficiary, dossierNumber, connectionId, projectId })
         if (connectionId || projectId) result.matched++
         else result.pending++
       }

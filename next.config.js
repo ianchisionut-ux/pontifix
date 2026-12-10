@@ -1,6 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   outputFileTracingRoot: __dirname,
+  serverExternalPackages: ['pdfjs-dist'],
   async rewrites() {
     return {
       beforeFiles: [
@@ -49,6 +50,8 @@ const nextConfig = {
   },
   outputFileTracingIncludes: {
     '/api/formulare/**': ['./assets/formulare/**/*'],
+    '/api/formulare/borderou/sync': ['./node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs'],
+    '/api/cron/deer-borderou': ['./node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs'],
     '/api/bransamente/**/document': ['./assets/bransamente/*.docx', './node_modules/pdfjs-dist/standard_fonts/LiberationSans-Regular.ttf'],
   },
   images: {

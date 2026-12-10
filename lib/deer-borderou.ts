@@ -72,15 +72,25 @@ type CaseMatch = { id: string; fields: Record<string, string>; deerSubmission: {
 type ProjectMatch = { id: string; beneficiary: string | null; deerSubmission: { dossierNumber?: string } | null }
 export type DeerAssociation = { connectionId: string | null; projectId: string | null }
 
-export function matchDeerAssociation(cases: CaseMatch[], projects: ProjectMatch[], dossierNumber: string, beneficiary: string, allowNumberOnly = false): DeerAssociation | null {
+function normalizedCompany(value: string) {
+  return normalizePerson(value).replace(/^(?:S ?C) /, '').replace(/\bS R L\b/g, 'SRL').replace(/\bS A\b/g, 'SA')
+}
+
+export function matchDeerAssociation(cases: CaseMatch[], projects: ProjectMatch[], dossierNumber: string, beneficiary: string, allowNumberOnly = false, subjectBeneficiary = ''): DeerAssociation | null {
   const name = normalizePerson(beneficiary)
-  if (!/^\d{13}$/.test(dossierNumber) || (!name && !allowNumberOnly)) return null
-  const samePerson = (caseName: string) => !name || caseName === name ||
-    (caseName.split(' ').length >= 2 && name.startsWith(`${caseName} `)) ||
-    (name.split(' ').length >= 2 && caseName.startsWith(`${name} `))
+  const companyInSubject = name ? '' : normalizedCompany(subjectBeneficiary)
+  if (!/^\d{13}$/.test(dossierNumber) || (!name && !companyInSubject && !allowNumberOnly)) return null
+  const samePerson = (value: string) => {
+    if (companyInSubject) return normalizedCompany(value) === companyInSubject
+    const caseName = normalizePerson(value)
+    return !name || caseName === name ||
+      (caseName.split(' ').length >= 2 && name.startsWith(`${caseName} `)) ||
+      (name.split(' ').length >= 2 && caseName.startsWith(`${name} `))
+  }
   const connectionMatches = cases.filter((item) => {
-    const number = extractDeerDossierNumber(item.deerSubmission?.dossierNumber || '') || extractDeerDossierNumber(item.fields.ATR || '')
-    return number === dossierNumber
+    const submissionNumber = extractDeerDossierNumber(item.deerSubmission?.dossierNumber || '')
+    const atrNumber = extractDeerDossierNumber(item.fields.ATR || '')
+    return submissionNumber === dossierNumber || atrNumber === dossierNumber
   })
   const projectMatches = projects.filter((item) => {
     const number = extractDeerDossierNumber(item.deerSubmission?.dossierNumber || '')
@@ -89,15 +99,15 @@ export function matchDeerAssociation(cases: CaseMatch[], projects: ProjectMatch[
   // A repeated number in either registry needs manual review, even if names differ.
   if (connectionMatches.length + projectMatches.length !== 1) return null
   if (connectionMatches[0]) {
-    return samePerson(normalizePerson(connectionMatches[0].fields.Beneficiar || ''))
+    return samePerson(connectionMatches[0].fields.Beneficiar || '')
       ? { connectionId: connectionMatches[0].id, projectId: null } : null
   }
-  return samePerson(normalizePerson(projectMatches[0].beneficiary || ''))
+  return samePerson(projectMatches[0].beneficiary || '')
     ? { connectionId: null, projectId: projectMatches[0].id } : null
 }
 
-export async function findDeerAssociation(businessId: string, dossierNumber: string, beneficiary: string, allowNumberOnly = false) {
-  if (!/^\d{13}$/.test(dossierNumber)) return null
+export async function findDeerAssociation(businessId: string, dossierNumber: string, beneficiary: string, allowNumberOnly = false, subjectBeneficiary = '') {
+  if (!/^\d{13}$/.test(dossierNumber) || (!beneficiary && !subjectBeneficiary && !allowNumberOnly)) return null
   await Promise.all([ensureConnectionStorage(), ensureProjectDeerRegistryStorage()])
   const [cases, projects] = await Promise.all([
     prisma.$queryRaw<CaseMatch[]>`
@@ -114,7 +124,7 @@ export async function findDeerAssociation(businessId: string, dossierNumber: str
         AND regexp_replace(COALESCE(r."deerSubmission"->>'dossierNumber', ''), '[^0-9]', '', 'g') LIKE ${`%${dossierNumber}%`}
     `,
   ])
-  return matchDeerAssociation(cases, projects, dossierNumber, beneficiary, allowNumberOnly)
+  return matchDeerAssociation(cases, projects, dossierNumber, beneficiary, allowNumberOnly, subjectBeneficiary)
 }
 
 export async function listDeerBorderouri(businessId: string) {

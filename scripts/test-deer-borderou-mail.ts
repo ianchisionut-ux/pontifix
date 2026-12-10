@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {
-  DEER_EMAIL_SENDERS, deerEmailDossierEvidence, isDatrEmailAttachment, isDeerEmailSender,
+  DEER_EMAIL_SENDERS, deerEmailDossierEvidence, deerPdfDossierEvidence, deerPvSubjectBeneficiary, isDatrEmailAttachment, isDeerEmailSender, isMultiDossierDeerDocument,
 } from '../lib/deer-borderou-shared'
 import { extractDeerEmailIdentity, matchDeerAssociation } from '../lib/deer-borderou'
 
@@ -22,6 +22,17 @@ assert.equal(deerEmailDossierEvidence(`ATR nr. ${branchNumber}`, `PV_ATR_${proje
 assert.equal(deerEmailDossierEvidence(`ATR nr. ${branchNumber}; dosar ${projectNumber}`, 'DINV900.pdf').dossierNumber, '')
 assert.equal(deerEmailDossierEvidence(`ATR nr. ${branchNumber}; referință ${projectNumber}`, 'DINV900.pdf').dossierNumber, '')
 assert.equal(deerEmailDossierEvidence('CNP: 1234567890123', 'DINV900.pdf').dossierNumber, '')
+const emptyEvidence = deerEmailDossierEvidence('DINV906 - Înștiințare montare BMP', 'DINV906.pdf')
+assert.deepEqual(deerPdfDossierEvidence(emptyEvidence, `Utilizator EXEMPLU TEST, ATR nr.\n${branchNumber}.`), { dossierNumber: branchNumber, labelled: true })
+assert.deepEqual(deerPdfDossierEvidence(emptyEvidence, `Aviz tehnic de racordare nr. ${projectNumber}`), { dossierNumber: projectNumber, labelled: true })
+assert.equal(deerPdfDossierEvidence(labelled, `A.T.R. ${projectNumber}`).conflicting, true)
+assert.equal(deerPdfDossierEvidence(emptyEvidence, `ATR nr. ${branchNumber}\nATR nr. ${projectNumber}`).conflicting, true)
+assert.equal(deerPdfDossierEvidence(emptyEvidence, `Centralizator 4 lucrări\nATR nr. ${branchNumber}`).conflicting, true)
+assert.equal(deerPdfDossierEvidence(emptyEvidence, `CNP ${branchNumber}`).dossierNumber, '')
+assert.equal(isMultiDossierDeerDocument('PV recepție finală - 4 lucrări.pdf'), true)
+const company = deerPvSubjectBeneficiary(`PVRTL, PV PIF S.C. EXEMPLE S.R.L. ${projectNumber}`, projectNumber)
+assert.equal(company, 'S.C. EXEMPLE S.R.L.')
+assert.equal(deerPvSubjectBeneficiary(`FW: Documente ${projectNumber}`, projectNumber), '')
 
 assert.equal(extractDeerEmailIdentity('Subiect test, NUME GRESIT.', branchNumber).beneficiary, '')
 assert.equal(extractDeerEmailIdentity('Beneficiar: EXEMPLU TEST', branchNumber).beneficiary, 'EXEMPLU TEST')
@@ -35,5 +46,9 @@ assert.deepEqual(matchDeerAssociation(branches, projects, branchNumber, '', true
 assert.equal(matchDeerAssociation(branches, projects, branchNumber, 'ALT BENEFICIAR'), null)
 assert.equal(matchDeerAssociation(branches, [{ ...projects[0], deerSubmission: { dossierNumber: branchNumber } }], branchNumber, '', true), null)
 assert.equal(matchDeerAssociation([...branches, { ...branches[0], id: 'branch-2' }], [], branchNumber, 'EXEMPLU TEST'), null)
+assert.deepEqual(matchDeerAssociation([{ ...branches[0], deerSubmission: { dossierNumber: '9000000000003' } }], projects, branchNumber, '', true), { connectionId: 'branch-1', projectId: null })
+const companyProjects = [{ ...projects[0], beneficiary: 'EXEMPLE SRL' }]
+assert.deepEqual(matchDeerAssociation(branches, companyProjects, projectNumber, '', false, company), { connectionId: null, projectId: 'project-1' })
+assert.equal(matchDeerAssociation(branches, companyProjects, projectNumber, '', false, 'EXEMPLE PLUS SRL'), null)
 
 console.log('DEER sender, evidence and unique-association checks passed.')
