@@ -24,87 +24,84 @@ function harness() {
   const refresh = mod.exports.createSmsDashboardRefresh((config, messages) => snapshots.push({ config, messages }), (url, options) => {
     return new Promise((resolve, reject) => requests.push({ url, options, resolve, reject }));
   });
-  function resolvePair(offset, version) {
-    requests[offset].resolve({ ok: true, json: async () => ({ version }) });
-    requests[offset + 1].resolve({ ok: true, json: async () => [{ version }] });
+  function resolveSnapshot(offset, version) {
+    requests[offset].resolve({ ok: true, json: async () => ({ version, messages: [{ version }] }) });
   }
-  return { refresh, requests, snapshots, resolvePair };
+  return { refresh, requests, snapshots, resolveSnapshot };
 }
 
-test('automatic and repeated manual refreshes share one pair of requests', async () => {
-  const { refresh, requests, snapshots, resolvePair } = harness();
+test('automatic and repeated manual refreshes share one request for config and messages', async () => {
+  const { refresh, requests, snapshots, resolveSnapshot } = harness();
   const automatic = refresh.refresh(new AbortController().signal);
   const manual = refresh.refresh();
   assert.equal(automatic, manual);
   await flush();
-  assert.equal(requests.length, 2);
-  assert.equal(requests[0].options.signal, requests[1].options.signal);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, '/api/sms/config?include=messages');
   assert.equal(requests[0].options.cache, 'no-store');
-  resolvePair(0, 'first');
+  resolveSnapshot(0, 'first');
   await Promise.all([automatic, manual]);
   assert.equal(snapshots.length, 1);
+  assert.equal(snapshots[0].config.version, 'first');
+  assert.equal(snapshots[0].messages[0].version, 'first');
 });
 
-test('one failed endpoint cannot leave its sibling overlapping the next refresh', async () => {
-  const { refresh, requests, resolvePair } = harness();
+test('a failed request can be retried', async () => {
+  const { refresh, requests, resolveSnapshot } = harness();
   const current = refresh.refresh();
   const rejection = assert.rejects(current, /Synthetic network failure/);
   await flush();
   requests[0].reject(new Error('Synthetic network failure'));
-  await flush();
-  assert.equal(refresh.refresh(), current);
-  assert.equal(requests.length, 2);
-  requests[1].resolve({ ok: true, json: async () => [] });
   await rejection;
   const next = refresh.refresh();
   await flush();
-  assert.equal(requests.length, 4);
-  resolvePair(2, 'recovered');
+  assert.equal(requests.length, 2);
+  resolveSnapshot(1, 'recovered');
   await next;
 });
 
 test('pairing or stopping waits for an old response and then fetches a fresh snapshot', async () => {
-  const { refresh, requests, snapshots, resolvePair } = harness();
+  const { refresh, requests, snapshots, resolveSnapshot } = harness();
   const beforeAction = refresh.refresh();
   await flush();
   const afterAction = refresh.afterAction();
-  assert.equal(requests.length, 2);
-  resolvePair(0, 'before-action');
+  assert.equal(requests.length, 1);
+  resolveSnapshot(0, 'before-action');
   await beforeAction;
   await flush();
-  assert.equal(requests.length, 4);
-  resolvePair(2, 'after-action');
+  assert.equal(requests.length, 2);
+  resolveSnapshot(1, 'after-action');
   await afterAction;
   assert.equal(snapshots.at(-1).config.version, 'after-action');
 });
 
-test('polling AbortSignal cancels both reads and prevents stale state updates', async () => {
-  const { refresh, requests, snapshots, resolvePair } = harness();
+test('polling AbortSignal cancels the read and prevents stale state updates', async () => {
+  const { refresh, requests, snapshots, resolveSnapshot } = harness();
   const controller = new AbortController();
   const current = refresh.refresh(controller.signal);
   await flush();
   controller.abort();
   assert.ok(requests.every(request => request.options.signal.aborted));
-  resolvePair(0, 'aborted');
+  resolveSnapshot(0, 'aborted');
   await current;
   assert.equal(snapshots.length, 0);
 });
 
 test('unmount aborts manual reads and prevents a late action from restarting them', async () => {
-  const { refresh, requests, snapshots, resolvePair } = harness();
+  const { refresh, requests, snapshots, resolveSnapshot } = harness();
   const current = refresh.refresh();
   await flush();
   const afterAction = refresh.afterAction();
   refresh.abort();
   assert.ok(requests.every(request => request.options.signal.aborted));
-  resolvePair(0, 'unmounted');
+  resolveSnapshot(0, 'unmounted');
   await Promise.all([current, afterAction]);
-  assert.equal(requests.length, 2);
+  assert.equal(requests.length, 1);
   assert.equal(snapshots.length, 0);
   refresh.resume();
   const resumed = refresh.refresh();
   await flush();
-  resolvePair(2, 'remounted');
+  resolveSnapshot(1, 'remounted');
   await resumed;
   assert.equal(snapshots[0].config.version, 'remounted');
 });

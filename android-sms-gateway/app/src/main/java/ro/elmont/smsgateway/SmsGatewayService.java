@@ -32,6 +32,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 public class SmsGatewayService extends Service {
     private static final String ENDPOINT = "https://elmont.ro/api/sms/device/jobs";
+    private static final long IDLE_POLL_MS = 60_000;
+    private static final long RETRY_START_MS = 20_000;
+    private static final long RETRY_LIMIT_MS = 5 * 60_000;
     private volatile boolean running;
     private Thread worker;
 
@@ -58,29 +61,43 @@ public class SmsGatewayService extends Service {
     }
 
     private void loop() {
-        while (running) {
+        long retryDelay = RETRY_START_MS;
+        while (running && !Thread.currentThread().isInterrupted()) {
             try {
                 if (checkSelfPermission(Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) throw new Exception("Permisiunea SEND_SMS lipsește.");
                 String token = prefs().getString("token", "");
                 if (token.isEmpty()) throw new Exception("Codul de asociere lipsește.");
                 JSONObject response = request("GET", null, token);
+                if (!running || Thread.currentThread().isInterrupted()) break;
                 JSONObject job = response.optJSONObject("job");
                 prefs().edit().remove("lastError").apply();
                 if (job != null) process(job, token);
-                else Thread.sleep(12_000);
+                retryDelay = RETRY_START_MS;
+                if (job == null) Thread.sleep(IDLE_POLL_MS);
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+                break;
             } catch (Exception error) {
+                if (!running || Thread.currentThread().isInterrupted()) break;
                 prefs().edit().putString("lastError", error.getMessage() == null ? "Conexiune eșuată" : error.getMessage()).apply();
-                try { Thread.sleep(20_000); } catch (InterruptedException ignored) { break; }
+                try {
+                    Thread.sleep(retryDelay);
+                } catch (InterruptedException stopped) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+                retryDelay = Math.min(retryDelay * 2, RETRY_LIMIT_MS);
             }
         }
     }
 
-    private void process(JSONObject job, String token) {
+    private void process(JSONObject job, String token) throws InterruptedException {
         String id = job.optString("id");
         String to = job.optString("to");
         String text = job.optString("text");
         String error = null;
         try { sendBySim(id, to, text); }
+        catch (InterruptedException stopped) { throw stopped; }
         catch (Exception failure) { error = failure.getMessage() == null ? "SMS eșuat" : failure.getMessage(); }
         try {
             JSONObject report = new JSONObject();
@@ -129,31 +146,29 @@ public class SmsGatewayService extends Service {
 
     private JSONObject request(String method, JSONObject body, String token) throws Exception {
         HttpURLConnection connection = (HttpURLConnection) new URL(ENDPOINT).openConnection();
-        connection.setRequestMethod(method);
-        connection.setRequestProperty("Authorization", "Bearer " + token);
-        connection.setRequestProperty("Accept", "application/json");
-        connection.setConnectTimeout(10_000);
-        connection.setReadTimeout(15_000);
-        if (body != null) {
-            connection.setDoOutput(true);
-            connection.setRequestProperty("Content-Type", "application/json");
-            try (OutputStream output = connection.getOutputStream()) { output.write(body.toString().getBytes(StandardCharsets.UTF_8)); }
-        }
-        int status = connection.getResponseCode();
-        InputStream stream = status < 400 ? connection.getInputStream() : connection.getErrorStream();
-        String content;
-        try (InputStream input = stream) {
-            ByteArrayOutputStream output = new ByteArrayOutputStream();
-            if (input != null) {
+        try {
+            connection.setRequestMethod(method);
+            connection.setRequestProperty("Authorization", "Bearer " + token);
+            connection.setRequestProperty("Accept", "application/json");
+            connection.setConnectTimeout(10_000);
+            connection.setReadTimeout(15_000);
+            if (body != null) {
+                connection.setDoOutput(true);
+                connection.setRequestProperty("Content-Type", "application/json");
+                try (OutputStream output = connection.getOutputStream()) { output.write(body.toString().getBytes(StandardCharsets.UTF_8)); }
+            }
+            int status = connection.getResponseCode();
+            if (status >= 400) throw new Exception(status == 401 ? "Codul de asociere a expirat. Generează altul în Elmont." : "Serverul a răspuns cu " + status);
+            try (InputStream input = connection.getInputStream()) {
+                ByteArrayOutputStream output = new ByteArrayOutputStream();
                 byte[] buffer = new byte[4096];
                 int length;
                 while ((length = input.read(buffer)) != -1) output.write(buffer, 0, length);
+                return new JSONObject(new String(output.toByteArray(), StandardCharsets.UTF_8));
             }
-            content = new String(output.toByteArray(), StandardCharsets.UTF_8);
+        } finally {
+            connection.disconnect();
         }
-        connection.disconnect();
-        if (status >= 400) throw new Exception(status == 401 ? "Codul de asociere a expirat. Generează altul în Elmont." : "Serverul a răspuns cu " + status);
-        return new JSONObject(content);
     }
 
     private SharedPreferences prefs() { return getSharedPreferences("gateway", MODE_PRIVATE); }

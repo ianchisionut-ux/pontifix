@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react'
 import Link from 'next/link'
-import { usePathname, useRouter } from 'next/navigation'
+import { usePathname } from 'next/navigation'
 import { User } from 'lucide-react'
 import {
   Calendar,
@@ -93,7 +93,6 @@ export function ResponsiveShell({
   const [isResizing, setIsResizing] = useState(false)
   const resizeActive = useRef(false)
   const pathname = usePathname()
-  const router = useRouter()
   const accent = accentColor || 'var(--accent)'
   const softTint = accentColor ? blendWithWhite(accentColor, 0.15) : 'var(--surface-muted)' // culoare solidă, opacă
   const sidebarCompact = sidebarWidth <= 160
@@ -160,7 +159,7 @@ export function ResponsiveShell({
       {/* header mobil, doar sub lg */}
       <div className="lg:hidden sticky top-0 z-40 border-b border-[var(--border-soft)] screen-only" style={{ background: accentColor ? softTint : 'white' }}>
         <div className="flex items-center justify-between px-4 py-3">
-          <Link href={logoHref} className="flex items-center gap-2">
+          <Link href={logoHref} prefetch={false} className="flex items-center gap-2">
             <ElmontLogo />
           </Link>
           <button
@@ -183,8 +182,6 @@ export function ResponsiveShell({
                 key={item.href}
                 href={item.href}
                 prefetch={false}
-                onMouseEnter={() => router.prefetch(item.href)}
-                onFocus={() => router.prefetch(item.href)}
                 className="shrink-0 px-3.5 py-1.5 rounded-full text-sm font-medium whitespace-nowrap transition flex items-center gap-1.5"
                 style={
                   active
@@ -224,7 +221,7 @@ export function ResponsiveShell({
       {/* sidebar fix, doar de la lg in sus */}
       <aside className="elmont-sidebar relative hidden lg:flex flex-col gap-1 p-3" style={{ background: softTint }}>
         <div className={`flex items-center mb-2 ${sidebarCompact ? 'justify-center' : 'px-1'}`}>
-          <Link href={logoHref}><ElmontLogo compact={sidebarCompact}/></Link>
+          <Link href={logoHref} prefetch={false}><ElmontLogo compact={sidebarCompact}/></Link>
         </div>
         {!sidebarCompact && <SidebarClock />}
         {displayNavItems.map((item) => {
@@ -237,8 +234,6 @@ export function ResponsiveShell({
               title={sidebarCompact ? tr(item.label) : undefined}
               aria-label={sidebarCompact ? tr(item.label) : undefined}
               prefetch={false}
-                onMouseEnter={() => router.prefetch(item.href)}
-              onFocus={() => router.prefetch(item.href)}
               className={`relative rounded-xl py-2.5 text-sm font-medium transition flex items-center border-l-[3px] ${sidebarCompact ? 'justify-center px-2' : 'gap-2.5 px-3'}`}
               style={
                 active

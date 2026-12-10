@@ -8,17 +8,21 @@ type SmsJob = { id: string; recipient: string; message: string }
 export async function GET(request: NextRequest) {
   const device = await authenticateSmsDevice(request.headers.get('authorization'))
   if (!device) return NextResponse.json({ error: 'Telefon neautorizat.' }, { status: 401 })
-  await prisma.$executeRaw`UPDATE "SmsNativeDevice" SET "lastSeenAt"=CURRENT_TIMESTAMP WHERE "businessId"=${device.businessId}`
-  await prisma.$executeRaw`
-    UPDATE "SmsOutbound" SET "state"='Failed', "error"='Mesaj expirat după o oră fără preluare.', "updatedAt"=CURRENT_TIMESTAMP
-    WHERE "businessId"=${device.businessId} AND "transport"='native' AND "state"='Pending'
-      AND "createdAt" < CURRENT_TIMESTAMP - INTERVAL '1 hour'
-  `
   const jobs = await prisma.$queryRaw<SmsJob[]>`
+    WITH heartbeat AS (
+      UPDATE "SmsNativeDevice" SET "lastSeenAt"=CURRENT_TIMESTAMP
+      WHERE "businessId"=${device.businessId} AND "enabled" AND "tokenHash"=${device.tokenHash}
+        AND ("lastSeenAt" IS NULL OR "lastSeenAt" < CURRENT_TIMESTAMP - INTERVAL '25 seconds')
+    ), expired AS (
+      UPDATE "SmsOutbound" SET "state"='Failed', "error"='Mesaj expirat după o oră fără preluare.', "updatedAt"=CURRENT_TIMESTAMP
+      WHERE "businessId"=${device.businessId} AND "transport"='native' AND "state"='Pending'
+        AND "createdAt" < CURRENT_TIMESTAMP - INTERVAL '1 hour'
+    )
     UPDATE "SmsOutbound" SET "state"='Dispatched', "updatedAt"=CURRENT_TIMESTAMP
     WHERE "id" = (
       SELECT "id" FROM "SmsOutbound"
       WHERE "businessId"=${device.businessId} AND "transport"='native' AND "state"='Pending'
+        AND "createdAt" >= CURRENT_TIMESTAMP - INTERVAL '1 hour'
       ORDER BY "createdAt" ASC LIMIT 1 FOR UPDATE SKIP LOCKED
     )
     RETURNING "id", "recipient", "message"

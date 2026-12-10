@@ -1,6 +1,7 @@
 export type PollingEnvironment = {
   isVisible: () => boolean
-  subscribe: (listener: () => void) => () => void
+  subscribe: (listener: (reason?: 'online') => void) => () => void
+  now: () => number
   setTimer: (listener: () => void, delay: number) => ReturnType<typeof setTimeout>
   clearTimer: (timer: ReturnType<typeof setTimeout>) => void
 }
@@ -13,22 +14,22 @@ type PollingOptions = {
 
 function browserEnvironment(): PollingEnvironment {
   return {
-    isVisible: () => document.visibilityState === 'visible'
-      // Older desktop builds disable Chromium background throttling, which can
-      // leave visibilityState "visible" even when their window is minimized.
-      && (!(window as Window & { elmontDesktop?: boolean }).elmontDesktop || document.hasFocus()),
+    isVisible: () => document.visibilityState === 'visible' && document.hasFocus(),
     subscribe(listener) {
-      document.addEventListener('visibilitychange', listener)
-      window.addEventListener('focus', listener)
-      window.addEventListener('blur', listener)
-      window.addEventListener('online', listener)
+      const onVisibilityChange = () => listener()
+      const onOnline = () => listener('online')
+      document.addEventListener('visibilitychange', onVisibilityChange)
+      window.addEventListener('focus', onVisibilityChange)
+      window.addEventListener('blur', onVisibilityChange)
+      window.addEventListener('online', onOnline)
       return () => {
-        document.removeEventListener('visibilitychange', listener)
-        window.removeEventListener('focus', listener)
-        window.removeEventListener('blur', listener)
-        window.removeEventListener('online', listener)
+        document.removeEventListener('visibilitychange', onVisibilityChange)
+        window.removeEventListener('focus', onVisibilityChange)
+        window.removeEventListener('blur', onVisibilityChange)
+        window.removeEventListener('online', onOnline)
       }
     },
+    now: () => performance.now(),
     setTimer: (listener, delay) => setTimeout(listener, delay),
     clearTimer: (timer) => clearTimeout(timer),
   }
@@ -47,6 +48,9 @@ export function startForegroundPolling(
   let controller: AbortController | undefined
   const canPoll = () => environment.isVisible() || Boolean(options.pollWhileHidden?.())
   const interval = () => typeof options.intervalMs === 'function' ? options.intervalMs() : options.intervalMs
+  let pollable = canPoll()
+  let nextAllowedAt = environment.now()
+  let lastCompletedAt = nextAllowedAt
 
   function clearTimer() {
     if (timer !== undefined) environment.clearTimer(timer)
@@ -55,12 +59,14 @@ export function startForegroundPolling(
 
   function schedule(delay: number) {
     clearTimer()
-    if (!stopped && canPoll()) timer = environment.setTimer(() => { void run() }, delay)
+    pollable = canPoll()
+    if (!stopped && pollable) timer = environment.setTimer(() => { void run() }, delay)
   }
 
   async function run() {
     clearTimer()
-    if (stopped || running || !canPoll()) return
+    pollable = canPoll()
+    if (stopped || running || !pollable) return
     running = true
     controller = new AbortController()
     try {
@@ -71,13 +77,24 @@ export function startForegroundPolling(
     } finally {
       running = false
       controller = undefined
-      schedule(Math.min(interval() * 2 ** failures, 300_000))
+      const delay = Math.min(interval() * 2 ** failures, 300_000)
+      lastCompletedAt = environment.now()
+      nextAllowedAt = lastCompletedAt + delay
+      schedule(delay)
     }
   }
 
-  const unsubscribe = environment.subscribe(() => {
-    if (!canPoll()) clearTimer()
-    else if (!running) void run()
+  const unsubscribe = environment.subscribe((reason) => {
+    const wasPollable = pollable
+    pollable = canPoll()
+    if (!pollable) clearTimer()
+    else if (!running && (!wasPollable || (reason === 'online' && failures > 0))) {
+      // Reconnecting can reduce the failure backoff to the usual cadence.
+      if (reason === 'online' && failures > 0) nextAllowedAt = Math.min(nextAllowedAt, lastCompletedAt + interval())
+      const remaining = nextAllowedAt - environment.now()
+      if (remaining > 0) schedule(remaining)
+      else void run()
+    }
   })
   schedule(options.initialDelayMs ?? interval())
 

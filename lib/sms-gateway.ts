@@ -10,6 +10,8 @@ export type SmsGatewayConfig = {
   lastSeenAt: Date | null
 }
 
+type SmsRow = { id: string; nib: string; beneficiary: string; recipient: string; message: string; gatewayId: string | null; state: string; error: string | null; createdAt: Date; updatedAt: Date }
+
 let storageReady: Promise<void> | null = null
 
 export function ensureSmsStorage() {
@@ -49,6 +51,15 @@ export async function getSmsGatewayConfig(businessId: string) {
     FROM "SmsNativeDevice" WHERE "businessId"=${businessId} LIMIT 1
   `
   return rows[0] || null
+}
+
+export async function listRecentSms(businessId: string) {
+  await ensureSmsStorage()
+  const rows = await prisma.$queryRaw<SmsRow[]>`
+    SELECT "id", "nib", "beneficiary", "recipient", "message", "gatewayId", "state", "error", "createdAt", "updatedAt"
+    FROM "SmsOutbound" WHERE "businessId"=${businessId} ORDER BY "createdAt" DESC LIMIT 30
+  `
+  return rows.map(({ gatewayId, ...row }) => ({ ...row, gatewayId: gatewayId || undefined }))
 }
 
 export function normalizeRomanianMobile(value: string) {

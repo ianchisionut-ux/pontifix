@@ -14,10 +14,12 @@ function fakeBrowser() {
     environment: {
       isVisible: () => visible,
       subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener) },
+      now: () => now,
       setTimer(listener, delay) { const id = ++serial; timers.set(id, { at: now + delay, listener }); return id },
       clearTimer(id) { timers.delete(id) },
     },
     setVisible(value) { visible = value; for (const listener of listeners) listener() },
+    goOnline() { for (const listener of listeners) listener('online') },
     async advance(ms) {
       const end = now + ms
       while (true) {
@@ -71,6 +73,26 @@ test('slow requests never overlap, including repeated focus events', async () =>
   assert.equal(calls, 2)
   stop()
   complete()
+})
+
+test('focus and visibility events cannot shorten a recent polling interval', async () => {
+  const browser = fakeBrowser()
+  let calls = 0
+  const stop = startForegroundPolling(async () => { calls++ }, { intervalMs: 1000 }, browser.environment)
+  browser.setVisible(true)
+  await browser.advance(1000)
+  assert.equal(calls, 1)
+  for (let i = 0; i < 4; i++) {
+    browser.setVisible(false)
+    await browser.advance(100)
+    browser.setVisible(true)
+    browser.setVisible(true)
+    await browser.advance(100)
+  }
+  assert.equal(calls, 1)
+  await browser.advance(200)
+  assert.equal(calls, 2)
+  stop()
 })
 
 test('active file transfers can continue while hidden and return to idle cadence', async () => {
@@ -128,6 +150,22 @@ test('errors back off and a successful request restores the regular interval', a
   assert.equal(calls, 3)
   await browser.advance(1000)
   assert.equal(calls, 4)
+  stop()
+})
+
+test('network recovery retries at most once per normal interval', async () => {
+  const browser = fakeBrowser()
+  let calls = 0
+  const stop = startForegroundPolling(async () => {
+    if (++calls === 1) throw new Error('offline')
+  }, { intervalMs: 1000 }, browser.environment)
+  await browser.advance(1000)
+  browser.goOnline()
+  browser.goOnline()
+  await browser.advance(999)
+  assert.equal(calls, 1)
+  await browser.advance(1)
+  assert.equal(calls, 2)
   stop()
 })
 

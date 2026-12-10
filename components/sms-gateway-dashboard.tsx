@@ -18,7 +18,7 @@ function createSmsDashboardRefresh(
     if (stopped) return Promise.resolve()
     if (pending) {
       // Effect cleanup may have aborted an old request during a remount. Wait
-      // for that pair to settle before starting a replacement pair.
+      // for that request to settle before starting its replacement.
       if (pending.controller.signal.aborted) return pending.promise.catch(() => undefined).then(() => refresh(signal))
       return pending.promise
     }
@@ -29,23 +29,11 @@ function createSmsDashboardRefresh(
 
     const promise = Promise.resolve().then(async () => {
       if (controller.signal.aborted) return
-      // Wait for both fetches even if one fails, so a failed endpoint cannot
-      // leave its sibling running alongside the next automatic/manual refresh.
-      const responses = await Promise.allSettled([
-        request('/api/sms/config', { cache: 'no-store', signal: controller.signal }),
-        request('/api/sms/messages', { cache: 'no-store', signal: controller.signal }),
-      ])
+      const response = await request('/api/sms/config?include=messages', { cache: 'no-store', signal: controller.signal })
       if (controller.signal.aborted) return
-      if (responses[0].status === 'rejected') throw responses[0].reason
-      if (responses[1].status === 'rejected') throw responses[1].reason
-      const configResponse = responses[0].value
-      const messagesResponse = responses[1].value
-      if (!configResponse.ok) throw new Error('Nu am putut încărca starea gateway-ului.')
-      const [nextConfig, nextMessages] = await Promise.all([
-        configResponse.json() as Promise<Config>,
-        messagesResponse.ok ? messagesResponse.json() as Promise<SmsRow[]> : null,
-      ])
-      if (!controller.signal.aborted) apply(nextConfig, nextMessages)
+      if (!response.ok) throw new Error('Nu am putut încărca starea gateway-ului.')
+      const { messages: nextMessages, ...nextConfig } = await response.json() as Config & { messages?: SmsRow[] }
+      if (!controller.signal.aborted) apply(nextConfig, nextMessages ?? null)
     }).finally(() => {
       signal?.removeEventListener('abort', abort)
       if (pending?.promise === promise) pending = null
@@ -91,7 +79,7 @@ export function SmsGatewayDashboard() {
         if (!signal.aborted) setError(caught instanceof Error ? caught.message : 'Nu am putut actualiza starea.')
         throw caught
       }
-    }, { intervalMs: 15000, initialDelayMs: 0 })
+    }, { intervalMs: 30000, initialDelayMs: 0 })
     return () => { stopPolling(); refreshController.current?.abort() }
   }, [refresh])
 
