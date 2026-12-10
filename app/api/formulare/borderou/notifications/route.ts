@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { auth } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { ensureDeerBorderouStorage } from '@/lib/deer-borderou'
+import { DEER_DOCUMENT_IGNORED } from '@/lib/deer-borderou-shared'
 
 export async function PATCH(request: Request) {
   const session = await auth()
@@ -14,7 +15,7 @@ export async function PATCH(request: Request) {
   await ensureDeerBorderouStorage()
   const updated = await prisma.$executeRaw`
     UPDATE "DeerBorderou" SET "notificationStatus"='READ'
-    WHERE "id"=${parsed.data.id} AND "businessId"=${businessId} AND "source"='EMAIL'
+    WHERE "id"=${parsed.data.id} AND "businessId"=${businessId} AND "source"='EMAIL' AND "notificationStatus"<>${DEER_DOCUMENT_IGNORED}
   `
   return NextResponse.json({ success: updated > 0 })
 }

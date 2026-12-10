@@ -3,7 +3,7 @@ import { auth } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { ensureQuoteStorage } from '@/lib/ensure-quote-storage'
 import { ensureMessageStorage } from '@/lib/ensure-message-storage'
-import { DATR_EMAIL_FILENAME_PATTERN } from '@/lib/deer-borderou-shared'
+import { DATR_EMAIL_FILENAME_PATTERN, DEER_DOCUMENT_IGNORED } from '@/lib/deer-borderou-shared'
 
 export const dynamic = 'force-dynamic'
 
@@ -28,7 +28,7 @@ export async function GET() {
       SELECT
         (SELECT COUNT(*) FROM "QuoteRequest" WHERE "status"='NEW' AND ("businessId"=${businessId} OR "businessId" IS NULL))::bigint AS "offers",
         (SELECT COUNT(*) FROM "CustomerMessage" WHERE "status"='NEW' AND ("businessId"=${businessId} OR "businessId" IS NULL))::bigint AS "messages",
-        (SELECT COUNT(*) FROM "DeerBorderou" WHERE "businessId"=${businessId} AND "source"='EMAIL' AND "notificationStatus"<>'READ'
+        (SELECT COUNT(*) FROM "DeerBorderou" WHERE "businessId"=${businessId} AND "source"='EMAIL' AND "notificationStatus" NOT IN ('READ', ${DEER_DOCUMENT_IGNORED})
           AND "documentName" !~* ${DATR_EMAIL_FILENAME_PATTERN})::bigint AS "deer"
     `
   }

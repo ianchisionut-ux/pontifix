@@ -4,7 +4,7 @@ import { prisma } from '@/lib/prisma'
 import { decrypt } from '@/lib/crypto'
 import { getStoredEmailSettings } from '@/lib/email-settings'
 import { emailAttachmentKey, ensureDeerBorderouStorage, extractDeerEmailIdentity, findDeerAssociation, saveDeerBorderou } from '@/lib/deer-borderou'
-import { DEER_DIRECT_EMAIL_SENDERS, DEER_EMAIL_SENDERS, deerDocumentKindFromName, deerEmailDossierEvidence, deerPdfDossierEvidence, deerPvSubjectBeneficiary, isDatrEmailAttachment, isDeerEmailSender, isMultiDossierDeerDocument } from '@/lib/deer-borderou-shared'
+import { DEER_DIRECT_EMAIL_SENDERS, DEER_DOCUMENT_IGNORED, DEER_EMAIL_SENDERS, deerDocumentKindFromName, deerEmailDossierEvidence, deerPdfDossierEvidence, deerPvSubjectBeneficiary, isDatrEmailAttachment, isDeerEmailSender, isMultiDossierDeerDocument } from '@/lib/deer-borderou-shared'
 import { extractDeerPdfSelectableText } from '@/lib/deer-pdf-text'
 
 const MAX_PDF_BYTES = 20 * 1024 * 1024
@@ -48,10 +48,10 @@ export async function syncDeerBorderouri(businessId: string) {
         const content = attachment.content
         if (!content || content.length < 100 || content.length > MAX_PDF_BYTES || content.subarray(0, 5).toString() !== '%PDF-') continue
         const sourceKey = emailAttachmentKey(mail.messageId || String(uid), filename, content)
-        const [existing] = await prisma.$queryRaw<Array<{ id: string; connectionId: string | null; projectId: string | null }>>`
-          SELECT "id", "connectionId", "projectId" FROM "DeerBorderou" WHERE "businessId"=${businessId} AND "sourceKey"=${sourceKey} LIMIT 1
+        const [existing] = await prisma.$queryRaw<Array<{ id: string; connectionId: string | null; projectId: string | null; notificationStatus: string }>>`
+          SELECT "id", "connectionId", "projectId", "notificationStatus" FROM "DeerBorderou" WHERE "businessId"=${businessId} AND "sourceKey"=${sourceKey} LIMIT 1
         `
-        if (existing?.connectionId || existing?.projectId) continue
+        if (existing?.connectionId || existing?.projectId || existing?.notificationStatus === DEER_DOCUMENT_IGNORED) continue
         const multipleDossiers = directSender && isMultiDossierDeerDocument(`${subject}\n${filename}`)
         let evidence = deerEmailDossierEvidence(messageText, filename)
         const needsPdf = directSender && !multipleDossiers && !evidence.conflicting && !evidence.labelled
@@ -69,6 +69,7 @@ export async function syncDeerBorderouri(businessId: string) {
             const updated = await prisma.$executeRaw`
               UPDATE "DeerBorderou" SET "connectionId"=${connectionId}, "projectId"=${projectId}, "documentKind"=${documentKind}, "dossierNumber"=${dossierNumber}, "beneficiary"=${recordedBeneficiary}
               WHERE "id"=${existing.id} AND "businessId"=${businessId} AND "source"='EMAIL' AND "connectionId" IS NULL AND "projectId" IS NULL
+                AND "notificationStatus"<>${DEER_DOCUMENT_IGNORED}
             `
             result.corrected += updated
           }

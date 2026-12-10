@@ -1,5 +1,6 @@
 export const DEER_DOCUMENT_KINDS = ['BORDEROU', 'PV_PREDARE_PRIMIRE', 'INSTIINTARE_BMP'] as const
 export type DeerDocumentKind = typeof DEER_DOCUMENT_KINDS[number] | 'OTHER'
+export const DEER_DOCUMENT_IGNORED = 'IGNORED'
 export const DEER_DIRECT_EMAIL_SENDERS = [
   'angelica.sabou@distributie-energie.ro',
   'irimies.dorina@distributie-energie.ro',

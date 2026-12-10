@@ -4,7 +4,7 @@ import { prisma } from '@/lib/prisma'
 import { extractDeerDossierNumber } from '@/lib/deer-submission'
 import { ensureConnectionStorage } from '@/lib/ensure-connection-storage'
 import { ensureProjectDeerRegistryStorage } from '@/lib/project-deer-registry'
-import { DATR_EMAIL_FILENAME_PATTERN, type DeerDocumentKind } from '@/lib/deer-borderou-shared'
+import { DATR_EMAIL_FILENAME_PATTERN, DEER_DOCUMENT_IGNORED, type DeerDocumentKind } from '@/lib/deer-borderou-shared'
 
 export type DeerBorderou = {
   id: string
@@ -132,6 +132,7 @@ export async function listDeerBorderouri(businessId: string) {
   return prisma.$queryRaw<DeerBorderou[]>`
     SELECT "id", "connectionId", "projectId", "documentKind", "documentPathname", "documentName", "source", "sender", "subject", "dossierNumber", "beneficiary", "receivedAt", "notificationStatus"
     FROM "DeerBorderou" WHERE "businessId"=${businessId}
+      AND "notificationStatus"<>${DEER_DOCUMENT_IGNORED}
       AND ("source"<>'EMAIL' OR "documentName" !~* ${DATR_EMAIL_FILENAME_PATTERN})
     ORDER BY "receivedAt" DESC, "createdAt" DESC
   `
