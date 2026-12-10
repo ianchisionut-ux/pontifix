@@ -341,7 +341,9 @@ async function main() {
   assert.match(visibleText(physicalAddressLine), /str\. FLORILOR nr\. 42/)
   assert.equal((visibleText(physicalAddressLine).match(/nr\./g) || []).length, 1)
 
-  const a3TemplateXml = new PizZip(await fs.readFile('assets/bransamente/a3-template.docx')).file('word/document.xml')!.asText()
+  const a3Template = new PizZip(await fs.readFile('assets/bransamente/a3-template.docx'))
+  const a3TemplateXml = a3Template.file('word/document.xml')!.asText()
+  const a3Background = a3Template.file('word/media/image1.png')!.asNodeBuffer()
   for (const [beneficiary, address, number] of [
     ['BENEFICIAR TEST', 'județul TEST, - ORAȘ TEST, str. FLORILOR, nr. 42', '42'],
     ['SOCIETATE EXEMPLU PENTRU TEST SRL', 'județul TEST, - ORAȘ TEST, sat SAT TEST, nr. 7', '7'],
@@ -350,7 +352,10 @@ async function main() {
       ...defaultConnectionFields(), Beneficiar: beneficiary, ATR: '123456789/05.06.2026',
       AmplasamentA3: address, Nrloc: number, NrContract: '10', DATA: '06.06.2026',
     }
-    const a3Xml = new PizZip(await generateConnectionDocx(a3Fields, 'a3')).file('word/document.xml')!.asText()
+    const a3Output = new PizZip(await generateConnectionDocx(a3Fields, 'a3'))
+    const a3Xml = a3Output.file('word/document.xml')!.asText()
+    assert.deepEqual(a3Output.file('word/media/image1.png')!.asNodeBuffer(), a3Background,
+      'Valorile 0,4 din fundalul A3 ajung nemodificate în documentul generat')
     assert.equal(XMLValidator.validate(a3Xml), true)
     const paragraphs = [...a3Xml.matchAll(/<w:p\b[^>]*>[\s\S]*?<\/w:p>/g)].map((match) => match[0])
     const templateParagraphs = [...a3TemplateXml.matchAll(/<w:p\b[^>]*>[\s\S]*?<\/w:p>/g)].map((match) => match[0])
@@ -360,9 +365,6 @@ async function main() {
     assert.equal((a3Xml.match(/<w:sectPr\b/g) || []).length, (a3TemplateXml.match(/<w:sectPr\b/g) || []).length)
     const atrIndex = paragraphs.findIndex((paragraph) => paragraph.includes('w:name="ATR"'))
     assert.ok(atrIndex >= 0)
-    assert.equal(visibleText(paragraphs[atrIndex - 1]), '0,4', 'Tensiunea II.1 este completată înaintea ATR-ului')
-    assert.match(paragraphs[atrIndex - 1], /<w:ind w:left="20000"\/>/)
-    assert.match(paragraphs[atrIndex - 1], /<w:position w:val="20"\/>/)
     assert.equal(visibleText(paragraphs[atrIndex]).trim(), '123456789')
     assert.equal(visibleText(paragraphs[atrIndex + 1]).trim(), '05.06.2026')
     assert.match(paragraphs[atrIndex + 1], /<w:bookmarkEnd\b(?=[^>]*w:id="3")/)
@@ -374,11 +376,7 @@ async function main() {
     assert.match(powerParagraph, /<w:position w:val="-18"\/>/, 'Pmax este coborât pe linia sa')
     const rightPower = paragraphs.find((paragraph) => /<w:instrText\b[^>]*>\s*REF\s+KW2\b/.test(paragraph)) || ''
     assert.match(rightPower, /<w:position w:val="-20"\/>/, 'Puterea din coloana dreaptă este coborâtă pe linia sa')
-    const rightPowerIndex = paragraphs.indexOf(rightPower)
-    assert.equal(visibleText(paragraphs[rightPowerIndex - 1]), '0,4', 'Tensiunea II.2 este completată înaintea puterii din dreapta')
-    assert.match(paragraphs[rightPowerIndex - 1], /<w:ind w:left="21840"\/>/)
-    assert.match(paragraphs[rightPowerIndex - 1], /<w:position w:val="78"\/>/)
-    assert.equal((a3Xml.match(/<w:t>0,4<\/w:t>/g) || []).length, 2, '0,4 apare exact în cele două rubrici de tensiune')
+    assert.doesNotMatch(a3Xml, /<w:t>0,4<\/w:t>/, 'Tensiunea nu depinde de fluxul paragrafelor Word')
     const addressIndex = paragraphs.findIndex((paragraph) => paragraph.includes('w:name="AmplasamentA3"'))
     assert.ok(addressIndex >= 0)
     assert.match(visibleText(paragraphs[addressIndex]), /județul TEST, - ORAȘ TEST,/)
