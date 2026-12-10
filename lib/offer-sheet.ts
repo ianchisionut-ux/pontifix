@@ -50,6 +50,9 @@ export type OfferFallback = {
   createdAt?: Date | string
 }
 
+const LEGACY_PANEL_DESCRIPTION = 'Tablou electric monofazat/trifazat pe suport zincat la limita de proprietate'
+const DEFAULT_PANEL_DESCRIPTION = 'Tablou electric monofazat/trifazat echipat pe suport zincat la limita de proprietate'
+
 function text(value: unknown, fallback = '') {
   return typeof value === 'string' ? value : fallback
 }
@@ -80,7 +83,7 @@ export function defaultOfferSheet(offer: OfferFallback, ocr?: AtrOcrData | null)
     projectNet: 0,
     additionalTaxes: [],
     panelIncluded: false,
-    panelDescription: 'Tablou electric monofazat/trifazat pe suport zincat la limita de proprietate',
+    panelDescription: DEFAULT_PANEL_DESCRIPTION,
     panelNet: 0,
     vatRate: 21,
     validity: '30 de zile',
@@ -95,6 +98,7 @@ export function normalizeOfferSheet(value: unknown, fallback: OfferFallback, ocr
   const defaults = defaultOfferSheet(fallback, ocr)
   const input = value && typeof value === 'object' ? value as Record<string, unknown> : {}
   const connectionType = input.connectionType === 'MONOFAZAT' || input.connectionType === 'TRIFAZAT' ? input.connectionType : defaults.connectionType
+  const panelDescription = text(input.panelDescription, defaults.panelDescription)
   return {
     offerNumber: text(input.offerNumber, defaults.offerNumber),
     offerDate: text(input.offerDate, defaults.offerDate),
@@ -115,7 +119,7 @@ export function normalizeOfferSheet(value: unknown, fallback: OfferFallback, ocr
         }) : []),
     ],
     panelIncluded: typeof input.panelIncluded === 'boolean' ? input.panelIncluded : defaults.panelIncluded,
-    panelDescription: text(input.panelDescription, defaults.panelDescription),
+    panelDescription: panelDescription.trim() === LEGACY_PANEL_DESCRIPTION ? defaults.panelDescription : panelDescription,
     panelNet: amount(input.panelNet),
     vatRate: Math.min(100, amount(input.vatRate, defaults.vatRate)),
     validity: text(input.validity, defaults.validity),

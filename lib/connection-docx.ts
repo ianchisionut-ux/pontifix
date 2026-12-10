@@ -456,10 +456,33 @@ function lowerA3PowerReference(xml: string, halfPoints: number) {
     + xml.slice(reference.index! + reference[0].length)
 }
 
+// Reuse the two empty paragraphs already aligned with the voltage blanks in
+// the scanned A3 form. Adding paragraphs would shift all later filled values.
+function fillA3VoltageBefore(xml: string, anchor: (paragraph: string) => boolean, leftTwips: number, lowerHalfPoints: number) {
+  const paragraphs = [...xml.matchAll(/<w:p\b[^>]*>[\s\S]*?<\/w:p>/g)]
+  const anchorIndex = paragraphs.findIndex((item) => anchor(item[0]))
+  const target = paragraphs[anchorIndex - 1]
+  if (!target || paragraphText(target[0]).trim() || /<w:(?:bookmarkStart|pict|drawing|fldChar)\b/.test(target[0])) {
+    throw new Error('Șablonul A3 nu conține rândul liber pentru tensiunea nominală.')
+  }
+  const opening = /^<w:p\b[^>]*>/.exec(target[0])?.[0]
+  let properties = /<w:pPr\b[\s\S]*?<\/w:pPr>/.exec(target[0])?.[0]
+  if (!opening || !properties) throw new Error('Paragraful tensiunii nominale din A3 este invalid.')
+  const indent = `<w:ind w:left="${leftTwips}"/>`
+  properties = /<w:ind\b[^>]*\/>/.test(properties)
+    ? properties.replace(/<w:ind\b[^>]*\/>/, indent)
+    : properties.replace('<w:rPr>', `${indent}<w:rPr>`)
+  const run = `<w:r><w:rPr><w:color w:val="0070C0"/><w:sz w:val="28"/><w:szCs w:val="28"/><w:position w:val="-${lowerHalfPoints}"/></w:rPr><w:t>0,4</w:t></w:r>`
+  return xml.slice(0, target.index!) + `${opening}${properties}${run}</w:p>`
+    + xml.slice(target.index! + target[0].length)
+}
+
 // The source A3 form is a page-sized graphic with text positioned by its
 // paragraphs. Word's manually arranged examples place ATR number/date and
 // work address on two separate lines, with the same original font and indents.
 function positionA3Fields(xml: string, fields: ConnectionFields) {
+  xml = fillA3VoltageBefore(xml, (paragraph) => /<w:bookmarkStart\b(?=[^>]*w:name="ATR")/.test(paragraph), 20000, 10)
+  xml = fillA3VoltageBefore(xml, (paragraph) => /<w:instrText\b[^>]*>\s*REF\s+KW2\b/.test(paragraph), 21840, 20)
   const contractNumber = a3ParagraphAtBookmark(xml, 'NrContract')
   xml = xml.slice(0, contractNumber.start) + replaceTextRuns(contractNumber.paragraph, { 0: '   ' }) + xml.slice(contractNumber.end)
 

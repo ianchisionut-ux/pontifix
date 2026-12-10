@@ -14,3 +14,44 @@
 .offer-paper-conditions>div{display:grid;grid-template-columns:.7fr 1.3fr 1fr;gap:3mm}.offer-paper-conditions p{min-height:17mm;padding:3mm;border-radius:2mm;background:#f4f7f9;font-size:8pt;font-weight:700}.offer-paper-conditions small{display:block;margin-bottom:1.3mm;color:#197fb5;font-size:6.5pt;font-weight:900;letter-spacing:.08em}.offer-paper-footer{display:grid;grid-template-columns:1.6fr 1fr 1fr;gap:8mm;margin-top:13mm;padding-top:5mm;border-top:1px solid #a9bac8;font-size:7.3pt}.offer-paper-footer strong,.offer-paper-footer span{display:block}.offer-paper-footer>div:not(:first-child){text-align:center}.offer-paper-footer>div:not(:first-child) strong{margin-top:8mm}
 @media(max-width:1200px){.offer-editor-grid{grid-template-columns:minmax(0,1fr)}.offer-fields{position:static;max-height:none}.offer-print-sheet{max-width:none;height:auto}}
 @media(max-width:700px){.offer-editor-overlay{padding:8px}.offer-editor-shell{border-radius:16px}.offer-editor-toolbar{position:relative;display:block;padding:14px 12px}.offer-editor-title{padding-right:38px}.offer-editor-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin-top:12px}.offer-editor-actions button:not(.offer-editor-close){justify-content:center;min-width:0;padding:9px 5px;font-size:12px}.offer-editor-actions .offer-editor-close{position:absolute;right:10px;top:10px}.offer-editor-grid{gap:12px;padding:12px}.offer-fields{padding:12px}.offer-paper-preview{max-width:100%;overscroll-behavior-x:contain}.offer-print-sheet{margin:0;box-shadow:none}.offer-values-header{flex-wrap:wrap}.offer-add-tax-button{max-width:100%;white-space:normal}}
+
+@media print {
+  .offer-print-document {
+    margin: 0;
+    padding: 0;
+    print-color-adjust: exact;
+  }
+
+  .offer-print-document .offer-print-sheet {
+    width: auto;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    box-shadow: none;
+    overflow-wrap: anywhere;
+  }
+
+  .offer-print-document .offer-paper-header { padding-bottom: 4mm; }
+  .offer-print-document .offer-paper-band { margin: 5mm 0 4mm; padding: 4mm 6mm; }
+  .offer-print-document .offer-print-sheet section { margin-top: 4mm; }
+  .offer-print-document .offer-print-sheet section h2 {
+    margin-bottom: 1.8mm;
+    break-after: avoid;
+  }
+  .offer-print-document .offer-paper-client { margin-bottom: 0; padding: 3mm 4mm; }
+  .offer-print-document .offer-paper-note { margin-top: 2mm; padding: 2mm 3mm; }
+  .offer-print-document .offer-paper-table { font-size: 8.5pt; }
+  .offer-print-document .offer-paper-table th,
+  .offer-print-document .offer-paper-table td { padding: 2mm; }
+  .offer-print-document .offer-paper-table tbody td:nth-child(n + 3),
+  .offer-print-document .offer-paper-table tfoot td:not(:first-child) {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .offer-print-document .offer-paper-table thead { display: table-header-group; }
+  .offer-print-document .offer-paper-table tfoot { display: table-row-group; }
+  .offer-print-document .offer-paper-table tr,
+  .offer-print-document .offer-paper-footer { break-inside: avoid; }
+  .offer-print-document .offer-paper-conditions p { min-height: 0; padding: 2mm 3mm; }
+  .offer-print-document .offer-paper-footer { margin-top: 7mm; padding-top: 3mm; }
+}

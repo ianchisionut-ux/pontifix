@@ -54,7 +54,7 @@ export function OfferSheetEditor({ offer, onClose, onSaved }: { offer: SheetOffe
     frame.title = 'Tipărire ofertă'
     frame.style.cssText = 'position:fixed;left:-9999px;top:0;width:210mm;height:297mm;border:0;opacity:0;pointer-events:none'
     const stylesheets = Array.from(document.querySelectorAll<HTMLLinkElement | HTMLStyleElement>('link[rel="stylesheet"],style')).map((node) => node.outerHTML).join('')
-    frame.srcdoc = `<!doctype html><html><head><base href="${location.origin}/">${stylesheets}<style>@page{size:A4;margin:0}html,body{width:210mm;margin:0;padding:0;background:#fff}.offer-print-sheet{width:210mm!important;max-width:none!important;min-height:297mm!important;margin:0!important;padding:12mm 14mm!important;box-shadow:none!important}</style></head><body>${paperRef.current.outerHTML}</body></html>`
+    frame.srcdoc = `<!doctype html><html lang="ro"><head><base href="${location.origin}/">${stylesheets}<style>@page { size: A4 portrait; margin: 9mm 10mm; }</style></head><body class="offer-print-document">${paperRef.current.outerHTML}</body></html>`
     frame.onload = async () => {
       const content = frame.contentDocument
       if (!content || !frame.contentWindow) return
