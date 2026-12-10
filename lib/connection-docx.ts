@@ -458,7 +458,7 @@ function lowerA3PowerReference(xml: string, halfPoints: number) {
 
 // Reuse the two empty paragraphs already aligned with the voltage blanks in
 // the scanned A3 form. Adding paragraphs would shift all later filled values.
-function fillA3VoltageBefore(xml: string, anchor: (paragraph: string) => boolean, leftTwips: number, lowerHalfPoints: number) {
+function fillA3VoltageBefore(xml: string, anchor: (paragraph: string) => boolean, leftTwips: number, baselineHalfPoints: number) {
   const paragraphs = [...xml.matchAll(/<w:p\b[^>]*>[\s\S]*?<\/w:p>/g)]
   const anchorIndex = paragraphs.findIndex((item) => anchor(item[0]))
   const target = paragraphs[anchorIndex - 1]
@@ -472,7 +472,7 @@ function fillA3VoltageBefore(xml: string, anchor: (paragraph: string) => boolean
   properties = /<w:ind\b[^>]*\/>/.test(properties)
     ? properties.replace(/<w:ind\b[^>]*\/>/, indent)
     : properties.replace('<w:rPr>', `${indent}<w:rPr>`)
-  const run = `<w:r><w:rPr><w:color w:val="0070C0"/><w:sz w:val="28"/><w:szCs w:val="28"/><w:position w:val="-${lowerHalfPoints}"/></w:rPr><w:t>0,4</w:t></w:r>`
+  const run = `<w:r><w:rPr><w:color w:val="0070C0"/><w:sz w:val="28"/><w:szCs w:val="28"/><w:position w:val="${baselineHalfPoints}"/></w:rPr><w:t>0,4</w:t></w:r>`
   return xml.slice(0, target.index!) + `${opening}${properties}${run}</w:p>`
     + xml.slice(target.index! + target[0].length)
 }
@@ -481,8 +481,8 @@ function fillA3VoltageBefore(xml: string, anchor: (paragraph: string) => boolean
 // paragraphs. Word's manually arranged examples place ATR number/date and
 // work address on two separate lines, with the same original font and indents.
 function positionA3Fields(xml: string, fields: ConnectionFields) {
-  xml = fillA3VoltageBefore(xml, (paragraph) => /<w:bookmarkStart\b(?=[^>]*w:name="ATR")/.test(paragraph), 20000, 10)
-  xml = fillA3VoltageBefore(xml, (paragraph) => /<w:instrText\b[^>]*>\s*REF\s+KW2\b/.test(paragraph), 21840, 20)
+  xml = fillA3VoltageBefore(xml, (paragraph) => /<w:bookmarkStart\b(?=[^>]*w:name="ATR")/.test(paragraph), 20000, 20)
+  xml = fillA3VoltageBefore(xml, (paragraph) => /<w:instrText\b[^>]*>\s*REF\s+KW2\b/.test(paragraph), 21840, 78)
   const contractNumber = a3ParagraphAtBookmark(xml, 'NrContract')
   xml = xml.slice(0, contractNumber.start) + replaceTextRuns(contractNumber.paragraph, { 0: '   ' }) + xml.slice(contractNumber.end)
 
