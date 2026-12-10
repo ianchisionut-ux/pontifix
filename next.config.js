@@ -1,3 +1,10 @@
+const deerPdfRuntime = [
+  './node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs',
+  './node_modules/@napi-rs/canvas/**/*',
+  './node_modules/@napi-rs/canvas-linux-x64-gnu/**/*',
+  './node_modules/@napi-rs/canvas-linux-arm64-gnu/**/*',
+]
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   outputFileTracingRoot: __dirname,
@@ -50,8 +57,8 @@ const nextConfig = {
   },
   outputFileTracingIncludes: {
     '/api/formulare/**': ['./assets/formulare/**/*'],
-    '/api/formulare/borderou/sync': ['./node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs'],
-    '/api/cron/deer-borderou': ['./node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs'],
+    '/api/formulare/borderou/sync': deerPdfRuntime,
+    '/api/cron/deer-borderou': deerPdfRuntime,
     '/api/bransamente/**/document': ['./assets/bransamente/*.docx', './node_modules/pdfjs-dist/standard_fonts/LiberationSans-Regular.ttf'],
   },
   images: {
