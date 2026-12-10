@@ -49,6 +49,7 @@ const nextConfig = {
   },
   outputFileTracingIncludes: {
     '/api/formulare/**': ['./assets/formulare/**/*'],
+    '/api/bransamente/**/document': ['./assets/bransamente/*.docx', './node_modules/pdfjs-dist/standard_fonts/LiberationSans-Regular.ttf'],
   },
   images: {
     unoptimized: true,

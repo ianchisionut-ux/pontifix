@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getConnectionAccess } from '@/lib/connection-access'
 import { connectionFieldsSchema } from '@/lib/connection-fields'
+import { generateConnectionA3Pdf } from '@/lib/connection-a3-document'
 import { connectionDocumentName, generateConnectionDocx } from '@/lib/connection-docx'
 import { ensureConnectionStorage } from '@/lib/ensure-connection-storage'
 
@@ -27,9 +28,23 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   if (!rows[0]) return NextResponse.json({ error: 'Branșament inexistent.' }, { status: 404 })
   const parsed = connectionFieldsSchema.safeParse(rows[0].fields)
   if (!parsed.success) return NextResponse.json({ error: 'Datele documentului sunt invalide.' }, { status: 500 })
-  const buffer = await generateConnectionDocx(parsed.data, type, part)
   const filename = connectionDocumentName(parsed.data, type, part)
-  if (request.nextUrl.searchParams.get('format') === 'pdf') {
+  const isPdf = request.nextUrl.searchParams.get('format') === 'pdf'
+  if (isPdf && type === 'a3') {
+    try {
+      const pdf = await generateConnectionA3Pdf(parsed.data)
+      return new Response(new Uint8Array(pdf), { headers: {
+        'Content-Type': 'application/pdf',
+        'Content-Disposition': `attachment; filename="${filename.replace(/\.docx$/i, '.pdf')}"`,
+        'Cache-Control': 'private, no-store',
+      } })
+    } catch (error) {
+      console.error('A3 PDF generation failed:', error)
+      return NextResponse.json({ error: 'Dosarul A3 nu a putut fi generat în format PDF.' }, { status: 500 })
+    }
+  }
+  const buffer = await generateConnectionDocx(parsed.data, type, part)
+  if (isPdf) {
     const serviceUrl = process.env.SOFTJ_INTERNAL_URL
     if (!serviceUrl) return NextResponse.json({ error: 'Conversia PDF nu este configurată pe server.' }, { status: 503 })
     try {
@@ -46,7 +61,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       if (pdf.subarray(0, 5).toString() !== '%PDF-') throw new Error('Serviciul a returnat un PDF invalid.')
       return new Response(new Uint8Array(pdf), { headers: {
         'Content-Type': 'application/pdf',
-        'Content-Disposition': `${type === 'a3' ? 'attachment' : 'inline'}; filename="${filename.replace(/\.docx$/i, '.pdf')}"`,
+        'Content-Disposition': `inline; filename="${filename.replace(/\.docx$/i, '.pdf')}"`,
         'Cache-Control': 'private, no-store',
       } })
     } catch (cause) {

@@ -501,6 +501,23 @@ function positionA3Fields(xml: string, fields: ConnectionFields) {
   return xml
 }
 
+// The A3 sheet is a fixed page image. Text in ordinary paragraphs moves when
+// Word or LibreOffice lays out the other dossier fields, so keep these two
+// values in editable page-anchored text boxes instead of the paragraph flow.
+function addA3VoltageTextboxes(xml: string) {
+  const firstParagraphEnd = xml.indexOf('</w:p>', xml.indexOf('<w:body>'))
+  if (firstParagraphEnd < 0 || !xml.slice(0, firstParagraphEnd).includes('r:id="rId7"')) {
+    throw new Error('Șablonul A3 nu conține ancora graficii de pe prima pagină.')
+  }
+  const textbox = (id: string, x: number, y: number) =>
+    `<w:r><w:rPr><w:noProof/></w:rPr><w:pict>`
+    + `<v:rect id="${id}" style="position:absolute;left:0;text-align:left;margin-left:${x}pt;margin-top:${y}pt;width:35pt;height:20pt;z-index:251658240;mso-position-horizontal-relative:page;mso-position-vertical-relative:page" o:allowincell="f" filled="f" stroked="f">`
+    + `<v:textbox inset="0,0,0,0"><w:txbxContent><w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="320" w:lineRule="exact"/><w:ind w:left="0" w:right="0"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:color w:val="0070C0"/><w:sz w:val="28"/><w:szCs w:val="28"/></w:rPr><w:t>0,4</w:t></w:r></w:p></w:txbxContent></v:textbox>`
+    + `<w10:wrap type="none" anchorx="page" anchory="page"/></v:rect></w:pict></w:r>`
+  const controls = textbox('A3Voltage21', 1002, 355) + textbox('A3Voltage22', 1096, 502.5)
+  return xml.slice(0, firstParagraphEnd) + controls + xml.slice(firstParagraphEnd)
+}
+
 export function parseConnectionMoney(value: string) {
   const compact = value.trim().replace(/\s+/g, '').replace(/[^\d.,-]/g, '')
   if (!compact) return null
@@ -562,7 +579,10 @@ export async function generateConnectionDocx(fields: ConnectionFields, type: 'co
     if (type === 'contract' && part !== 'full' && part !== 'contract-notification' && name === 'word/document.xml') {
       xml = keepSingleContractPart(xml, part)
     }
-    if (type === 'a3' && name === 'word/document.xml') xml = positionA3Fields(xml, fields)
+    if (type === 'a3' && name === 'word/document.xml') {
+      xml = positionA3Fields(xml, fields)
+      xml = addA3VoltageTextboxes(xml)
+    }
     zip.file(name, xml)
   }
   return zip.generate({ type: 'nodebuffer', compression: 'DEFLATE' })

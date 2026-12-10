@@ -9,13 +9,20 @@ type SheetOffer = {
   atrOcrData: AtrOcrData | null; offerData: OfferSheetData | null
 }
 
+function offerPrintTitle(customerName: string) {
+  const cleanName = customerName.normalize('NFC').replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim()
+  const name = Array.from(cleanName).slice(0, 100).join('').replace(/^[.\s]+|[.\s]+$/g, '')
+  return name ? 'Ofertă Elmont - ' + name : 'Ofertă Elmont'
+}
+
 export function OfferSheetEditor({ offer, onClose, onSaved }: { offer: SheetOffer; onClose: () => void; onSaved: (data: OfferSheetData, sent?: boolean) => void }) {
   const paperRef = useRef<HTMLElement>(null)
+  const printCleanup = useRef<(() => void) | null>(null)
   const [data, setData] = useState<OfferSheetData>(() => normalizeOfferSheet(offer.offerData, offer, offer.atrOcrData))
   const [busy, setBusy] = useState<'save' | 'email' | 'whatsapp' | null>(null)
   const [notice, setNotice] = useState('')
   const totals = useMemo(() => offerTotals(data), [data])
-  useEffect(() => () => { document.getElementById('offer-print-frame')?.remove() }, [])
+  useEffect(() => () => { printCleanup.current?.() }, [])
   function update<K extends keyof OfferSheetData>(key: K, value: OfferSheetData[K]) { setData((current) => ({ ...current, [key]: value })) }
   function updateTax(index: number, patch: Partial<OfferSheetData['additionalTaxes'][number]>) {
     setData((current) => ({ ...current, additionalTaxes: current.additionalTaxes.map((tax, position) => position === index ? { ...tax, ...patch } : tax) }))
@@ -48,23 +55,41 @@ export function OfferSheetEditor({ offer, onClose, onSaved }: { offer: SheetOffe
 
   function printOffer() {
     if (!paperRef.current) return
-    document.getElementById('offer-print-frame')?.remove()
+    printCleanup.current?.()
+    const printTitle = offerPrintTitle(data.customerName.trim() || offer.name)
+    const previousTitle = document.title
     const frame = document.createElement('iframe')
     frame.id = 'offer-print-frame'
-    frame.title = 'Tipărire ofertă'
+    frame.title = printTitle
     frame.style.cssText = 'position:fixed;left:-9999px;top:0;width:210mm;height:297mm;border:0;opacity:0;pointer-events:none'
     const stylesheets = Array.from(document.querySelectorAll<HTMLLinkElement | HTMLStyleElement>('link[rel="stylesheet"],style')).map((node) => node.outerHTML).join('')
     frame.srcdoc = `<!doctype html><html lang="ro"><head><base href="${location.origin}/">${stylesheets}<style>@page { size: A4 portrait; margin: 9mm 10mm; }</style></head><body class="offer-print-document">${paperRef.current.outerHTML}</body></html>`
+    let timer: number | undefined
+    const cleanup = () => {
+      window.removeEventListener('afterprint', cleanup)
+      frame.contentWindow?.removeEventListener('afterprint', cleanup)
+      frame.remove()
+      window.clearTimeout(timer)
+      if (printCleanup.current !== cleanup) return
+      printCleanup.current = null
+      if (document.title === printTitle) document.title = previousTitle
+    }
+    printCleanup.current = cleanup
+    document.title = printTitle
+    timer = window.setTimeout(cleanup, 60000)
     frame.onload = async () => {
+      frame.onload = null
       const content = frame.contentDocument
-      if (!content || !frame.contentWindow) return
+      const printWindow = frame.contentWindow
+      if (!content || !printWindow) { cleanup(); return }
+      content.title = printTitle
       await content.fonts.ready
       await Promise.all(Array.from(content.images).map((image) => image.decode().catch(() => undefined)))
-      const cleanup = () => frame.remove()
-      frame.contentWindow.addEventListener('afterprint', cleanup, { once: true })
-      frame.contentWindow.focus()
-      frame.contentWindow.print()
-      window.setTimeout(cleanup, 60000)
+      if (printCleanup.current !== cleanup) return
+      window.addEventListener('afterprint', cleanup, { once: true })
+      printWindow.addEventListener('afterprint', cleanup, { once: true })
+      printWindow.focus()
+      printWindow.print()
     }
     document.body.appendChild(frame)
   }

@@ -355,14 +355,25 @@ async function main() {
     const a3Output = new PizZip(await generateConnectionDocx(a3Fields, 'a3'))
     const a3Xml = a3Output.file('word/document.xml')!.asText()
     assert.deepEqual(a3Output.file('word/media/image1.png')!.asNodeBuffer(), a3Background,
-      'Valorile 0,4 din fundalul A3 ajung nemodificate în documentul generat')
+      'Fundalul formularului A3 rămâne nemodificat')
     assert.equal(XMLValidator.validate(a3Xml), true)
     const paragraphs = [...a3Xml.matchAll(/<w:p\b[^>]*>[\s\S]*?<\/w:p>/g)].map((match) => match[0])
-    const templateParagraphs = [...a3TemplateXml.matchAll(/<w:p\b[^>]*>[\s\S]*?<\/w:p>/g)].map((match) => match[0])
-    assert.equal(paragraphs.length, templateParagraphs.length + 2, 'A3 adaugă exact liniile pentru data ATR și amplasament')
-    assert.equal((a3Xml.match(/<w:pict\b/g) || []).length, (a3TemplateXml.match(/<w:pict\b/g) || []).length,
-      'Grafica formularului A3 rămâne neschimbată')
+    assert.equal((a3Xml.match(/<w:p\b/g) || []).length, (a3TemplateXml.match(/<w:p\b/g) || []).length + 4,
+      'A3 adaugă două linii de date și două paragrafe în casetele editabile')
+    assert.equal((a3Xml.match(/<w:pict\b/g) || []).length, (a3TemplateXml.match(/<w:pict\b/g) || []).length + 2,
+      'A3 adaugă cele două casete de text fără a schimba fundalul')
     assert.equal((a3Xml.match(/<w:sectPr\b/g) || []).length, (a3TemplateXml.match(/<w:sectPr\b/g) || []).length)
+    for (const [id, left, top] of [
+      ['A3Voltage21', '1002', '355'],
+      ['A3Voltage22', '1096', '502.5'],
+    ]) {
+      const shape = a3Xml.match(new RegExp(`<v:rect id="${id}"[\\s\\S]*?<\\/v:rect>`))?.[0] || ''
+      assert.match(shape, new RegExp(`margin-left:${left}pt;margin-top:${top}pt`))
+      assert.match(shape, /mso-position-horizontal-relative:page;mso-position-vertical-relative:page/)
+      assert.match(shape, /<w:txbxContent><w:p>/)
+      assert.match(shape, /<w:t>0,4<\/w:t>/)
+      assert.match(shape, /<w:rFonts w:ascii="Arial" w:hAnsi="Arial"\/>/)
+    }
     const atrIndex = paragraphs.findIndex((paragraph) => paragraph.includes('w:name="ATR"'))
     assert.ok(atrIndex >= 0)
     assert.equal(visibleText(paragraphs[atrIndex]).trim(), '123456789')
@@ -376,7 +387,8 @@ async function main() {
     assert.match(powerParagraph, /<w:position w:val="-18"\/>/, 'Pmax este coborât pe linia sa')
     const rightPower = paragraphs.find((paragraph) => /<w:instrText\b[^>]*>\s*REF\s+KW2\b/.test(paragraph)) || ''
     assert.match(rightPower, /<w:position w:val="-20"\/>/, 'Puterea din coloana dreaptă este coborâtă pe linia sa')
-    assert.doesNotMatch(a3Xml, /<w:t>0,4<\/w:t>/, 'Tensiunea nu depinde de fluxul paragrafelor Word')
+    assert.equal((a3Xml.match(/<w:t>0,4<\/w:t>/g) || []).length, 2,
+      'Tensiunile sunt text Word editabil, ancorat de pagină')
     const addressIndex = paragraphs.findIndex((paragraph) => paragraph.includes('w:name="AmplasamentA3"'))
     assert.ok(addressIndex >= 0)
     assert.match(visibleText(paragraphs[addressIndex]), /județul TEST, - ORAȘ TEST,/)
