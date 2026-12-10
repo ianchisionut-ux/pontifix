@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { extractDeerDossierNumber } from '@/lib/deer-submission'
 import { ensureConnectionStorage } from '@/lib/ensure-connection-storage'
+import { ensureProjectDeerRegistryStorage } from '@/lib/project-deer-registry'
 import { DATR_EMAIL_FILENAME_PATTERN, type DeerDocumentKind } from '@/lib/deer-borderou-shared'
 
 export type DeerBorderou = {
@@ -56,37 +57,64 @@ export function normalizePerson(value: string) {
   return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim().replace(/\s+/g, ' ')
 }
 
-export function extractDeerEmailIdentity(text: string) {
-  const dossierNumber = extractDeerDossierNumber(text)
-  const afterNumber = dossierNumber ? text.slice(text.indexOf(dossierNumber) + dossierNumber.length) : ''
+export function extractDeerEmailIdentity(text: string, selectedDossierNumber?: string) {
+  const dossierNumber = selectedDossierNumber === undefined ? extractDeerDossierNumber(text) : selectedDossierNumber
+  const numberPosition = dossierNumber ? text.indexOf(dossierNumber) : -1
+  const afterNumber = numberPosition >= 0 ? text.slice(numberPosition + dossierNumber.length) : ''
   const after = afterNumber.match(/^\s*[,;:–-]\s*([A-ZĂÂÎȘȚ][A-ZĂÂÎȘȚ\s-]{3,80})(?=\s*[,.;]|\s+achitat|\s+pentru|\s+este|$)/i)?.[1]?.trim()
   const before = text.match(/(?:utilizatorului|beneficiar(?:ului)?|solicitant(?:ului)?)\s+([A-ZĂÂÎȘȚ][A-ZĂÂÎȘȚ\s-]{3,80})\s*[.,;:]\s*ATR\s*nr\.?\s*\d{13}/i)?.[1]?.trim()
-  const beneficiary = after || before || ''
+  const labelled = text.match(/(?:^|[\r\n])\s*(?:beneficiar|solicitant|utilizator)\s*[:–-]\s*([^\r\n,;]{3,80})/i)?.[1]?.trim()
+  const beneficiary = labelled || after || before || ''
   return { dossierNumber, beneficiary }
 }
 
 type CaseMatch = { id: string; fields: Record<string, string>; deerSubmission: { dossierNumber?: string } | null }
-export function matchDeerCase(cases: CaseMatch[], dossierNumber: string, beneficiary: string) {
-  if (!/^\d{13}$/.test(dossierNumber) || !beneficiary) return null
+type ProjectMatch = { id: string; beneficiary: string | null; deerSubmission: { dossierNumber?: string } | null }
+export type DeerAssociation = { connectionId: string | null; projectId: string | null }
+
+export function matchDeerAssociation(cases: CaseMatch[], projects: ProjectMatch[], dossierNumber: string, beneficiary: string, allowNumberOnly = false): DeerAssociation | null {
   const name = normalizePerson(beneficiary)
-  const samePerson = (caseName: string) => caseName === name ||
+  if (!/^\d{13}$/.test(dossierNumber) || (!name && !allowNumberOnly)) return null
+  const samePerson = (caseName: string) => !name || caseName === name ||
     (caseName.split(' ').length >= 2 && name.startsWith(`${caseName} `)) ||
     (name.split(' ').length >= 2 && caseName.startsWith(`${name} `))
-  const matches = cases.filter((item) => {
+  const connectionMatches = cases.filter((item) => {
     const number = extractDeerDossierNumber(item.deerSubmission?.dossierNumber || '') || extractDeerDossierNumber(item.fields.ATR || '')
-    const caseName = normalizePerson(item.fields.Beneficiar || '')
-    return number === dossierNumber && samePerson(caseName)
+    return number === dossierNumber
   })
-  return matches.length === 1 ? matches[0].id : null
+  const projectMatches = projects.filter((item) => {
+    const number = extractDeerDossierNumber(item.deerSubmission?.dossierNumber || '')
+    return number === dossierNumber
+  })
+  // A repeated number in either registry needs manual review, even if names differ.
+  if (connectionMatches.length + projectMatches.length !== 1) return null
+  if (connectionMatches[0]) {
+    return samePerson(normalizePerson(connectionMatches[0].fields.Beneficiar || ''))
+      ? { connectionId: connectionMatches[0].id, projectId: null } : null
+  }
+  return samePerson(normalizePerson(projectMatches[0].beneficiary || ''))
+    ? { connectionId: null, projectId: projectMatches[0].id } : null
 }
 
-export async function findDeerCase(businessId: string, dossierNumber: string, beneficiary: string) {
-  if (!dossierNumber || !beneficiary) return null
-  await ensureConnectionStorage()
-  const cases = await prisma.$queryRaw<CaseMatch[]>`
-    SELECT "id", "fields", "deerSubmission" FROM "ConnectionCase" WHERE "businessId"=${businessId}
-  `
-  return matchDeerCase(cases, dossierNumber, beneficiary)
+export async function findDeerAssociation(businessId: string, dossierNumber: string, beneficiary: string, allowNumberOnly = false) {
+  if (!/^\d{13}$/.test(dossierNumber)) return null
+  await Promise.all([ensureConnectionStorage(), ensureProjectDeerRegistryStorage()])
+  const [cases, projects] = await Promise.all([
+    prisma.$queryRaw<CaseMatch[]>`
+      SELECT "id", "fields", "deerSubmission" FROM "ConnectionCase"
+      WHERE "businessId"=${businessId} AND (
+        regexp_replace(COALESCE("deerSubmission"->>'dossierNumber', ''), '[^0-9]', '', 'g') LIKE ${`%${dossierNumber}%`}
+        OR regexp_replace(COALESCE("fields"->>'ATR', ''), '[^0-9]', '', 'g') LIKE ${`%${dossierNumber}%`}
+      )
+    `,
+    prisma.$queryRaw<ProjectMatch[]>`
+      SELECT p."id", p."beneficiary", r."deerSubmission"
+      FROM "ProjectDeerRegistry" r JOIN "Project" p ON p."id"=r."projectId" AND p."businessId"=r."businessId"
+      WHERE r."businessId"=${businessId}
+        AND regexp_replace(COALESCE(r."deerSubmission"->>'dossierNumber', ''), '[^0-9]', '', 'g') LIKE ${`%${dossierNumber}%`}
+    `,
+  ])
+  return matchDeerAssociation(cases, projects, dossierNumber, beneficiary, allowNumberOnly)
 }
 
 export async function listDeerBorderouri(businessId: string) {

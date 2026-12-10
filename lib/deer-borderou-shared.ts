@@ -1,9 +1,34 @@
 export const DEER_DOCUMENT_KINDS = ['BORDEROU', 'PV_PREDARE_PRIMIRE', 'INSTIINTARE_BMP'] as const
 export type DeerDocumentKind = typeof DEER_DOCUMENT_KINDS[number] | 'OTHER'
+export const DEER_EMAIL_SENDERS = [
+  'noreply_energieelectrica_mn@distributie-energie.ro',
+  'noreply_energieelectrica_tn@distributie-energie.ro',
+  'angelica.sabou@distributie-energie.ro',
+  'irimies.dorina@distributie-energie.ro',
+] as const
+export function isDeerEmailSender(address: string) {
+  return DEER_EMAIL_SENDERS.includes(address.trim().toLowerCase() as typeof DEER_EMAIL_SENDERS[number])
+}
 // DATR files are technical connection notices, not incoming documents for the DEER forms inbox.
 export const DATR_EMAIL_FILENAME_PATTERN = '(^|[^[:alnum:]])DATR([[:digit:]]+|[^[:alnum:]]|$)'
 export function isDatrEmailAttachment(name: string) {
   return /(^|[^a-z0-9])datr(\d+|[^a-z0-9]|$)/i.test(name)
+}
+function exactDossierNumbers(text: string) {
+  return [...new Set([...text.matchAll(/(?<!\d)\d{13}(?!\d)/g)].map((match) => match[0]))]
+}
+
+// Prefer explicitly labelled DEER numbers; a CNP alone must not be used as a dossier number.
+export function deerEmailDossierEvidence(messageText: string, filename: string) {
+  const filenameNumbers = exactDossierNumbers(filename)
+  const filenameLabelledNumbers = [...new Set([...filename.matchAll(/(?:^|[^a-z0-9])(?:ATR|dosar)(?![a-z0-9])[^\d]{0,20}(\d{13})(?!\d)/gi)].map((match) => match[1]))]
+  const labelledNumbers = [...new Set([...messageText.matchAll(/\b(?:ATR|dosar(?:ului)?|solicitare(?:a|ii)?|aviz(?:ului)?(?:\s+tehnic)?(?:\s+de\s+racordare)?)\b[^\d\n]{0,35}(\d{13})(?!\d)/gi)].map((match) => match[1]))]
+  const withoutPersonalIds = messageText.replace(/\b(?:CNP|CUI|CIF)\b[^\d\n]{0,12}\d{13}(?!\d)/gi, '')
+  const messageNumbers = exactDossierNumbers(withoutPersonalIds)
+  if (filenameNumbers.length > 1 || messageNumbers.length > 1) return { dossierNumber: '', labelled: false }
+  if (filenameNumbers.length && messageNumbers.length && filenameNumbers[0] !== messageNumbers[0]) return { dossierNumber: '', labelled: false }
+  const dossierNumber = filenameNumbers[0] || messageNumbers[0] || ''
+  return { dossierNumber, labelled: (labelledNumbers.length === 1 && labelledNumbers[0] === dossierNumber) || (filenameLabelledNumbers.length === 1 && filenameLabelledNumbers[0] === dossierNumber) }
 }
 export const DEER_DOCUMENT_LABELS: Record<DeerDocumentKind, string> = {
   BORDEROU: 'Borderou DEER',

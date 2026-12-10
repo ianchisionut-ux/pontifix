@@ -162,9 +162,13 @@ export function FormsManager({ initialForms, initialSubmissions, connections, pr
       const response = await fetch('/api/formulare/borderou/sync', { method: 'POST' })
       const body = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(body.error || 'E-mailul DEER nu poate fi verificat.')
-      const details = (body.newDocuments || []).map((document: { documentKind: DeerDocumentKind; documentName: string; beneficiary: string; dossierNumber: string; connectionId: string | null }) => {
+      const details = (body.newDocuments || []).map((document: Pick<DeerBorderouDto, 'documentKind' | 'documentName' | 'beneficiary' | 'dossierNumber' | 'connectionId' | 'projectId'>) => {
         const connection = connections.find((item) => item.id === document.connectionId)
-        return `${DEER_DOCUMENT_LABELS[document.documentKind]} — ${document.documentName}\n  ${connection ? `${connection.fields.Beneficiar || document.beneficiary} · ${connection.nib}` : `${document.beneficiary || document.dossierNumber || 'Dosar neidentificat'} · necesită asociere manuală`}`
+        const project = projects.find((item) => item.id === document.projectId)
+        const title = `${DEER_DOCUMENT_LABELS[document.documentKind]} — ${document.documentName}`
+        if (connection) return `${title}\n  ${connection.fields.Beneficiar || document.beneficiary || 'Beneficiar'} · ${connection.nib}`
+        if (project) return `${title}\n  ${project.name} · ${project.beneficiary || document.beneficiary || 'Fără beneficiar'}`
+        return `${title}\n  ${document.beneficiary || document.dossierNumber || 'Dosar neidentificat'} · necesită asociere manuală`
       }).join('\n')
       alert(`Verificate ${body.scanned || 0} e-mailuri DEER. Documente noi: ${body.imported || 0}; asociate: ${body.matched || 0}; corectate: ${body.corrected || 0}; de verificat: ${body.pending || 0}.${details ? `\n\n${details}` : ''}`)
       router.refresh()
